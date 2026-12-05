@@ -1,0 +1,348 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "@/lib/api";
+import { DAY_SHORT } from "@/lib/types";
+import { useAuth } from "@/components/auth-provider";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { NativeSelect } from "@/components/native-select";
+import type { Role } from "@/lib/types";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Row = Record<string, any>;
+
+export type Field = {
+  name: string;
+  label: string;
+  type?: "text" | "number" | "select" | "days" | "checkbox" | "textarea" | "time" | "json";
+  /** static options or name of a lookup resource ("rooms", "batches", …) */
+  options?: { value: string | number; label: string }[];
+  lookup?: string;
+  lookupLabel?: (r: Row) => string;
+  required?: boolean;
+  nullable?: boolean;
+  placeholder?: string;
+  help?: string;
+  hideInTable?: boolean;
+  render?: (row: Row, lookups: Record<string, Row[]>) => React.ReactNode;
+  default?: unknown;
+  step?: string;
+};
+
+export function ResourceManager({
+  title,
+  description,
+  resource,
+  fields,
+  writeRole = "committee",
+  defaultFilter,
+  extra,
+}: {
+  title: string;
+  description?: string;
+  resource: string;
+  fields: Field[];
+  writeRole?: Role;
+  defaultFilter?: (r: Row) => boolean;
+  extra?: React.ReactNode;
+}) {
+  const { can } = useAuth();
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [lookups, setLookups] = useState<Record<string, Row[]>>({});
+  const [editing, setEditing] = useState<Row | null>(null);
+  const [form, setForm] = useState<Row>({});
+  const [saving, setSaving] = useState(false);
+  const [q, setQ] = useState("");
+
+  const lookupNames = useMemo(() => [...new Set(fields.filter((f) => f.lookup).map((f) => f.lookup!))], [fields]);
+
+  const fetchAll = useCallback(async () => {
+    const [data, ...lk] = await Promise.all([api<Row[]>(`/${resource}`), ...lookupNames.map((n) => api<Row[]>(`/${n}`))]);
+    return { rows: defaultFilter ? data.filter(defaultFilter) : data, lookups: Object.fromEntries(lookupNames.map((n, i) => [n, lk[i]])) };
+  }, [resource, lookupNames, defaultFilter]);
+
+  const load = useCallback(
+    () =>
+      fetchAll().then((d) => {
+        setRows(d.rows);
+        setLookups(d.lookups);
+      }),
+    [fetchAll],
+  );
+
+  useEffect(() => {
+    let alive = true;
+    fetchAll()
+      .then((d) => {
+        if (!alive) return;
+        setRows(d.rows);
+        setLookups(d.lookups);
+      })
+      .catch((e) => toast.error(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [fetchAll]);
+
+  function optionsFor(f: Field) {
+    if (f.options) return f.options;
+    return (lookups[f.lookup!] ?? []).map((r) => ({ value: r.id, label: f.lookupLabel ? f.lookupLabel(r) : r.name ?? r.code ?? String(r.id) }));
+  }
+
+  function display(f: Field, row: Row): React.ReactNode {
+    if (f.render) return f.render(row, lookups);
+    const v = row[f.name];
+    if (v === null || v === undefined || v === "") return <span className="text-muted-foreground">—</span>;
+    if (f.type === "checkbox") return v ? "Yes" : "No";
+    if (f.type === "days") return (v as number[]).map((d) => DAY_SHORT[d]).join(", ");
+    if (f.type === "select") return optionsFor(f).find((o) => String(o.value) === String(v))?.label ?? String(v);
+    if (f.type === "json") return <code className="text-xs">{JSON.stringify(v)}</code>;
+    return String(v);
+  }
+
+  function openForm(row: Row | null) {
+    const init: Row = {};
+    for (const f of fields) {
+      const v = row ? row[f.name] : f.default;
+      init[f.name] = f.type === "json" ? JSON.stringify(v ?? {}, null, 0) : v ?? (f.type === "checkbox" ? false : f.type === "days" ? (f.nullable ? null : []) : "");
+    }
+    setForm(init);
+    setEditing(row ?? {});
+  }
+
+  async function save() {
+    const body: Row = {};
+    for (const f of fields) {
+      let v = form[f.name];
+      if (f.type === "number") v = v === "" || v === null ? null : Number(v);
+      else if (f.type === "select") v = v === "" || v === null ? null : isNaN(Number(v)) ? v : Number(v);
+      else if (f.type === "json") {
+        try {
+          v = v ? JSON.parse(v) : {};
+        } catch {
+          toast.error(`${f.label}: invalid JSON`);
+          return;
+        }
+      } else if ((f.type === "text" || f.type === "textarea" || f.type === "time" || !f.type) && v === "") v = null;
+      if (v === null && !f.nullable && f.default !== undefined) v = f.default;
+      body[f.name] = v;
+    }
+    setSaving(true);
+    try {
+      if (editing?.id) await api(`/${resource}/${editing.id}`, { method: "PUT", json: { ...editing, ...body } });
+      else await api(`/${resource}`, { method: "POST", json: body });
+      toast.success(`${title.replace(/s$/, "")} saved`);
+      setEditing(null);
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(row: Row) {
+    if (!confirm(`Delete this ${title.replace(/s$/, "").toLowerCase()}? This cannot be undone.`)) return;
+    try {
+      await api(`/${resource}/${row.id}`, { method: "DELETE" });
+      toast.success("Deleted");
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Delete failed");
+    }
+  }
+
+  const visible = (rows ?? []).filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q.toLowerCase()));
+  const tableFields = fields.filter((f) => !f.hideInTable);
+  const writable = can(writeRole);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          {description && <p className="text-sm text-muted-foreground">{description}</p>}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
+            <Input placeholder="Search…" className="w-56 pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          {writable && (
+            <Button onClick={() => openForm(null)}>
+              <Plus /> Add
+            </Button>
+          )}
+        </div>
+      </div>
+      {extra}
+      <Card>
+        <CardContent className="p-0">
+          {rows === null ? (
+            <div className="flex items-center justify-center p-10 text-muted-foreground">
+              <Loader2 className="mr-2 animate-spin" /> Loading…
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  {tableFields.map((f) => (
+                    <TableHead key={f.name}>{f.label}</TableHead>
+                  ))}
+                  {writable && <TableHead className="w-24 text-right">Actions</TableHead>}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={tableFields.length + 1} className="py-8 text-center text-muted-foreground">
+                      Nothing here yet.
+                    </TableCell>
+                  </TableRow>
+                )}
+                {visible.map((r) => (
+                  <TableRow key={r.id}>
+                    {tableFields.map((f) => (
+                      <TableCell key={f.name} className="max-w-xs truncate">
+                        {display(f, r)}
+                      </TableCell>
+                    ))}
+                    {writable && (
+                      <TableCell className="text-right">
+                        <Button variant="ghost" size="icon-sm" onClick={() => openForm(r)} aria-label="Edit">
+                          <Pencil />
+                        </Button>
+                        <Button variant="ghost" size="icon-sm" onClick={() => remove(r)} aria-label="Delete">
+                          <Trash2 className="text-destructive" />
+                        </Button>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editing?.id ? "Edit" : "Add"} {title.replace(/s$/, "").toLowerCase()}</DialogTitle>
+            <DialogDescription>Fields marked * are required.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-3">
+            {fields.map((f) => (
+              <FieldInput key={f.name} field={f} value={form[f.name]} options={f.type === "select" ? optionsFor(f) : undefined} onChange={(v) => setForm((s) => ({ ...s, [f.name]: v }))} />
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)}>
+              Cancel
+            </Button>
+            <Button onClick={save} disabled={saving}>
+              {saving && <Loader2 className="animate-spin" />} Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function FieldInput({ field: f, value, onChange, options }: { field: Field; value: any; onChange: (v: any) => void; options?: { value: string | number; label: string }[] }) {
+  const id = `f-${f.name}`;
+  const label = (
+    <Label htmlFor={id}>
+      {f.label}
+      {f.required && " *"}
+    </Label>
+  );
+  let input: React.ReactNode;
+  switch (f.type) {
+    case "select":
+      input = (
+        <NativeSelect id={id} value={value ?? ""} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{f.required ? "Select…" : "— none —"}</option>
+          {options?.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </NativeSelect>
+      );
+      break;
+    case "checkbox":
+      input = (
+        <label className="flex items-center gap-2 text-sm">
+          <input id={id} type="checkbox" className="size-4" checked={!!value} onChange={(e) => onChange(e.target.checked)} /> {f.help ?? "Enabled"}
+        </label>
+      );
+      break;
+    case "days": {
+      const sel: number[] = value ?? [];
+      input = (
+        <div className="flex flex-wrap gap-1.5">
+          {[6, 0, 1, 2, 3, 4, 5].map((d) => {
+            const on = sel.includes(d);
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onChange(on ? sel.filter((x) => x !== d) : [...sel, d])}
+                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-blue-700 bg-blue-700 text-white" : "bg-background"}`}
+              >
+                {DAY_SHORT[d]}
+              </button>
+            );
+          })}
+          {f.nullable && (
+            <button type="button" className="px-2 text-xs text-muted-foreground underline" onClick={() => onChange(null)}>
+              all days
+            </button>
+          )}
+        </div>
+      );
+      break;
+    }
+    case "textarea":
+    case "json":
+      input = <Textarea id={id} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} rows={f.type === "json" ? 2 : 3} className={f.type === "json" ? "font-mono text-xs" : ""} />;
+      break;
+    case "time":
+      input = <Input id={id} type="time" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case "number":
+      input = <Input id={id} type="number" step={f.step ?? "any"} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} />;
+      break;
+    default:
+      input = <Input id={id} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} />;
+  }
+  return (
+    <div className="space-y-1.5">
+      {f.type !== "checkbox" || f.help ? label : null}
+      {input}
+      {f.help && f.type !== "checkbox" && <p className="text-xs text-muted-foreground">{f.help}</p>}
+    </div>
+  );
+}
+
+export function PageCard({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        {description && <CardDescription>{description}</CardDescription>}
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
+  );
+}

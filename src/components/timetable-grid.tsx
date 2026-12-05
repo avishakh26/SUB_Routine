@@ -1,0 +1,215 @@
+"use client";
+
+import { useState } from "react";
+import { AlertTriangle, FlaskConical, Lock, BookOpen } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { ClassItem, GridInfo } from "@/lib/types";
+
+export type GridRow = {
+  key: string;
+  label: string;
+  sublabel?: string;
+  day: number;
+  classes: ClassItem[];
+  /** entity this row represents (used to infer room reassignment when dropping in room views) */
+  roomId?: number;
+};
+
+export type ShowFields = { batch?: boolean; faculty?: boolean; room?: boolean };
+
+function lanes(classes: ClassItem[]): Map<number, number> {
+  const sorted = [...classes].sort((a, b) => a.start_slot - b.start_slot || b.num_slots - a.num_slots);
+  const ends: number[] = [];
+  const out = new Map<number, number>();
+  for (const c of sorted) {
+    let lane = ends.findIndex((e) => e <= c.start_slot);
+    if (lane === -1) {
+      lane = ends.length;
+      ends.push(0);
+    }
+    ends[lane] = c.start_slot + c.num_slots;
+    out.set(c.id, lane);
+  }
+  return out;
+}
+
+function breakRuns(slots: number[]): [number, number][] {
+  const runs: [number, number][] = [];
+  for (const s of [...slots].sort((a, b) => a - b)) {
+    const last = runs[runs.length - 1];
+    if (last && last[1] === s) last[1] = s + 1;
+    else runs.push([s, s + 1]);
+  }
+  return runs;
+}
+
+export function TimetableGrid({
+  grid,
+  rows,
+  show,
+  editable,
+  onDropClass,
+  onClassClick,
+  selectedKeys,
+  compact,
+}: {
+  grid: GridInfo;
+  rows: GridRow[];
+  show: ShowFields;
+  editable?: boolean;
+  onDropClass?: (classId: number, day: number, slot: number, row: GridRow) => void;
+  onClassClick?: (c: ClassItem) => void;
+  selectedKeys?: Set<string>;
+  compact?: boolean;
+}) {
+  const n = grid.slots.length;
+  const template = `${compact ? 92 : 112}px repeat(${n}, minmax(${compact ? 44 : 54}px, 1fr))`;
+  const [over, setOver] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<number | null>(null);
+
+  return (
+    <div className="overflow-x-auto rounded-lg border bg-background">
+      <div className="min-w-[900px]">
+        {/* header */}
+        <div className="sticky top-0 z-10 grid border-b bg-blue-950 text-[11px] font-medium text-white" style={{ gridTemplateColumns: template }}>
+          <div className="px-2 py-1.5">Day</div>
+          {grid.slots.map((s) => (
+            <div key={s.index} className="border-l border-white/10 px-1 py-1.5 text-center tabular-nums">
+              {s.start}
+            </div>
+          ))}
+        </div>
+        {rows.map((row) => {
+          const ln = lanes(row.classes);
+          const laneCount = Math.max(1, ...[...ln.values()].map((v) => v + 1));
+          const brk = grid.breaks[String(row.day)] ?? [];
+          const brkSet = new Set(brk);
+          return (
+            <div
+              key={row.key}
+              className="grid border-b last:border-b-0"
+              style={{ gridTemplateColumns: template, gridTemplateRows: `repeat(${laneCount}, minmax(${compact ? 58 : 72}px, auto))` }}
+            >
+              <div className="flex flex-col justify-center border-r bg-muted/40 px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
+                <span className="font-semibold">{row.label}</span>
+                {row.sublabel && <span className="text-[10px] text-muted-foreground">{row.sublabel}</span>}
+              </div>
+              {/* background cells (free periods / drop targets) */}
+              {grid.slots.map((s) =>
+                brkSet.has(s.index) ? null : (
+                  <div
+                    key={`bg-${s.index}`}
+                    style={{ gridRow: `1 / span ${laneCount}`, gridColumn: s.index + 2 }}
+                    className={cn(
+                      "border-l border-dashed border-muted-foreground/15",
+                      editable && dragging !== null && "bg-emerald-50/40",
+                      over === `${row.key}:${s.index}` && "bg-emerald-200/70",
+                    )}
+                    onDragOver={(e) => {
+                      if (!editable) return;
+                      e.preventDefault();
+                      setOver(`${row.key}:${s.index}`);
+                    }}
+                    onDragLeave={() => setOver((o) => (o === `${row.key}:${s.index}` ? null : o))}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setOver(null);
+                      setDragging(null);
+                      const id = Number(e.dataTransfer.getData("text/class-id"));
+                      if (id && onDropClass) onDropClass(id, row.day, s.index, row);
+                    }}
+                    title={editable ? `Drop here: ${grid.day_names[String(row.day)]} ${s.start}` : "Free period"}
+                  />
+                ),
+              )}
+              {breakRuns(brk).map(([a, b]) => (
+                <div
+                  key={`br-${a}`}
+                  style={{ gridRow: `1 / span ${laneCount}`, gridColumn: `${a + 2} / span ${b - a}` }}
+                  className="flex items-center justify-center border-l bg-[repeating-linear-gradient(135deg,var(--color-zinc-100)_0px,var(--color-zinc-100)_6px,var(--color-zinc-200)_6px,var(--color-zinc-200)_12px)] text-center text-[10px] font-medium text-zinc-600"
+                >
+                  <span className="rotate-0 px-1">{grid.break_labels[`${row.day}:${a}`] ?? "Break"}</span>
+                </div>
+              ))}
+              {row.classes.map((c) => {
+                const lab = c.course_type === "Lab";
+                const bad = c.conflicts.length > 0;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    draggable={editable}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("text/class-id", String(c.id));
+                      e.dataTransfer.effectAllowed = "move";
+                      setDragging(c.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragging(null);
+                      setOver(null);
+                    }}
+                    onClick={() => onClassClick?.(c)}
+                    style={{ gridRow: (ln.get(c.id) ?? 0) + 1, gridColumn: `${c.start_slot + 2} / span ${c.num_slots}` }}
+                    className={cn(
+                      "relative z-[1] m-0.5 flex flex-col overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition hover:shadow-md",
+                      lab ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-blue-300 bg-blue-50 text-blue-950",
+                      bad && "border-red-500 bg-red-50 ring-2 ring-red-400",
+                      selectedKeys?.has(c.key) && "ring-2 ring-amber-400",
+                      editable && "cursor-grab active:cursor-grabbing",
+                      dragging === c.id && "opacity-40",
+                    )}
+                    title={`${c.course_code} ${c.course_name}\n${c.day_name} ${c.start_time}–${c.end_time}\n${c.faculty_name}\nRoom ${c.room_number} (${c.room_type})\nBatch ${c.batch_code}${bad ? `\n⚠ ${c.conflicts.join(", ")}` : ""}`}
+                  >
+                    <span className="flex items-center gap-1 font-semibold">
+                      {lab ? <FlaskConical className="size-3 shrink-0" /> : <BookOpen className="size-3 shrink-0" />}
+                      <span className="truncate">{c.course_code}</span>
+                      {c.locked && <Lock className="size-2.5 shrink-0 opacity-60" />}
+                      {bad && <AlertTriangle className="ml-auto size-3 shrink-0 text-red-600" />}
+                    </span>
+                    <span className="truncate">{c.course_name}</span>
+                    {show.batch && <span className="truncate font-medium">Batch {c.batch_code}</span>}
+                    {show.faculty && <span className="truncate opacity-80">{c.faculty_name}</span>}
+                    {show.room && (
+                      <span className="truncate opacity-80">
+                        Rm {c.room_number} · {c.room_type}
+                      </span>
+                    )}
+                    <span className="truncate tabular-nums opacity-70">
+                      {c.start_time}–{c.end_time}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+        {rows.length === 0 && <div className="p-8 text-center text-sm text-muted-foreground">No classes match the current filters.</div>}
+      </div>
+    </div>
+  );
+}
+
+export function Legend() {
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <span className="flex items-center gap-1">
+        <span className="size-3 rounded border border-blue-300 bg-blue-50" /> Theory
+      </span>
+      <span className="flex items-center gap-1">
+        <span className="size-3 rounded border border-emerald-300 bg-emerald-50" /> Lab session
+      </span>
+      <span className="flex items-center gap-1">
+        <span className="size-3 rounded border bg-zinc-200" /> Break
+      </span>
+      <span className="flex items-center gap-1">
+        <span className="size-3 rounded border border-dashed" /> Free period
+      </span>
+      <span className="flex items-center gap-1">
+        <span className="size-3 rounded border-2 border-red-500 bg-red-50" /> Conflict
+      </span>
+      <span className="flex items-center gap-1">
+        <Lock className="size-3" /> Manually placed
+      </span>
+    </div>
+  );
+}
