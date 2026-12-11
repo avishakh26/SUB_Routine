@@ -1,0 +1,42 @@
+# Render Blueprint: Render dashboard -> New -> Blueprint -> pick this repo.
+# If a service name below is already taken on Render, it gets a random suffix;
+# then fix CORS_ORIGINS and NEXT_PUBLIC_API_URL to the real URLs and redeploy.
+databases:
+  - name: routine-db
+    plan: free
+    databaseName: routine
+    user: routine
+
+services:
+  - type: web
+    name: routine-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /docs
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: routine-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://routine-web.onrender.com
+      - key: SOLVER_WORKERS
+        value: "2"
+      - key: SOLVER_TIME_LIMIT
+        value: "20"
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+  - type: web
+    name: routine-web
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    plan: free
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://routine-api.onrender.com/api

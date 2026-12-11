@@ -23,10 +23,20 @@ def _resolve_sqlite(url: str) -> str:
     return url
 
 
+def _normalize_db_url(url: str) -> str:
+    """Hosts (Render, Heroku) hand out postgres:// or postgresql:// URLs; SQLAlchemy needs the psycopg driver."""
+    for old in ("postgres://", "postgresql://"):
+        if url.startswith(old):
+            return "postgresql+psycopg://" + url[len(old):]
+    return url
+
+
 class Settings:
     def __init__(self) -> None:
         self.database_url: str = _resolve_sqlite(
-            os.getenv("DATABASE_URL", "postgresql+psycopg://routine:routine@localhost:55432/routine")
+            _normalize_db_url(
+                os.getenv("DATABASE_URL", "postgresql+psycopg://routine:routine@localhost:55432/routine")
+            )
         )
         self.jwt_secret: str = os.getenv("JWT_SECRET", "dev-only-secret-change-me-in-production-0123456789")
         self.jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
