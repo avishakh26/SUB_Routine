@@ -19,6 +19,13 @@ import type { Role } from "@/lib/types";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
 
+/** "Batches" → "Batch", "Laboratories" → "Laboratory", "Rooms" → "Room". */
+function singular(title: string): string {
+  if (/ies$/.test(title)) return title.replace(/ies$/, "y");
+  if (/(ch|sh|x|ss)es$/.test(title)) return title.replace(/es$/, "");
+  return title.replace(/s$/, "");
+}
+
 export type Field = {
   name: string;
   label: string;
@@ -119,10 +126,25 @@ export function ResourceManager({
   }
 
   async function save() {
+    const missing = fields.filter((f) => {
+      if (!f.required || f.type === "checkbox" || f.type === "days") return false;
+      const v = form[f.name];
+      return v === null || v === undefined || String(v).trim() === "";
+    });
+    if (missing.length) {
+      toast.error(`Please fill in: ${missing.map((f) => f.label).join(", ")}`);
+      return;
+    }
     const body: Row = {};
     for (const f of fields) {
       let v = form[f.name];
-      if (f.type === "number") v = v === "" || v === null ? null : Number(v);
+      if (f.type === "number") {
+        v = v === "" || v === null ? null : Number(v);
+        if (v !== null && Number.isNaN(v)) {
+          toast.error(`${f.label}: enter a number`);
+          return;
+        }
+      }
       else if (f.type === "select") v = v === "" || v === null ? null : isNaN(Number(v)) ? v : Number(v);
       else if (f.type === "json") {
         try {
@@ -139,7 +161,7 @@ export function ResourceManager({
     try {
       if (editing?.id) await api(`/${resource}/${editing.id}`, { method: "PUT", json: { ...editing, ...body } });
       else await api(`/${resource}`, { method: "POST", json: body });
-      toast.success(`${title.replace(/s$/, "")} saved`);
+      toast.success(`${singular(title)} saved`);
       setEditing(null);
       await load();
     } catch (e) {
@@ -150,7 +172,7 @@ export function ResourceManager({
   }
 
   async function remove(row: Row) {
-    if (!confirm(`Delete this ${title.replace(/s$/, "").toLowerCase()}? This cannot be undone.`)) return;
+    if (!confirm(`Delete this ${singular(title).toLowerCase()}? This cannot be undone.`)) return;
     try {
       await api(`/${resource}/${row.id}`, { method: "DELETE" });
       toast.success("Deleted");
@@ -236,7 +258,7 @@ export function ResourceManager({
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{editing?.id ? "Edit" : "Add"} {title.replace(/s$/, "").toLowerCase()}</DialogTitle>
+            <DialogTitle>{editing?.id ? "Edit" : "Add"} {singular(title).toLowerCase()}</DialogTitle>
             <DialogDescription>Fields marked * are required.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
