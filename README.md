@@ -17,6 +17,28 @@ instructions and *explain* conflicts. It never places a class. Without an API ke
 | Database | PostgreSQL 16 |
 | AI | Anthropic Claude (`claude-opus-5-5`), optional |
 
+## Repository layout
+
+This is a monorepo: the API and the web app live side by side and are started separately (or together with Docker).
+
+```
+SUB_Routine/
+  backend/             FastAPI API, OR-Tools scheduler, tests      → http://localhost:8010
+  frontend/            Next.js web app                             → http://localhost:3010
+  docker-compose.yml   PostgreSQL + backend + frontend in one command
+  README.md
+```
+
+Commands below run from the repository root unless they start with `cd`.
+
+```powershell
+git clone https://github.com/avishakh26/SUB_Routine.git
+```
+
+```powershell
+cd SUB_Routine
+```
+
 ## Quick start (Docker)
 
 ```powershell
@@ -27,11 +49,25 @@ Then open http://localhost:3010. The backend seeds demo data on first start.
 
 ## Local development
 
+You need Python 3.12+ and Node.js 20+. Use two terminals, one for each app.
+
+### 1. Database
+
+PostgreSQL in Docker (the default, matches production):
+
 ```powershell
 docker run -d --name routine-pg -e POSTGRES_USER=routine -e POSTGRES_PASSWORD=routine -e POSTGRES_DB=routine -p 55432:5432 postgres:16-alpine
 ```
 
-Backend (Python 3.12+):
+No Docker? Use a SQLite file instead. Create `backend/.env` with this line:
+
+```
+DATABASE_URL=sqlite:///./routine.db
+```
+
+The backend reads `backend/.env` automatically; `backend/.env.example` lists every setting.
+
+### 2. Backend (terminal 1)
 
 ```powershell
 cd backend; python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
@@ -41,14 +77,22 @@ cd backend; python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
 cd backend; .venv\Scripts\python -m app.seed --reset; .venv\Scripts\uvicorn app.main:app --port 8010 --reload
 ```
 
-Frontend:
+`app.seed --reset` wipes and reloads the demo data; leave it out on later runs to keep your changes.
+API docs: http://localhost:8010/docs
+
+### 3. Frontend (terminal 2)
+
+Point the web app at the API. This file is git-ignored, so each clone needs it once:
+
+```powershell
+Set-Content frontend\.env.local "NEXT_PUBLIC_API_URL=http://localhost:8010/api"
+```
 
 ```powershell
 cd frontend; npm install; npm run dev -- -p 3010
 ```
 
-`frontend/.env.local` sets `NEXT_PUBLIC_API_URL=http://localhost:8010/api`. Backend settings are in `backend/.env.example`.
-API docs: http://localhost:8010/docs
+Open http://localhost:3010 and sign in with a demo account.
 
 ### Demo accounts
 
@@ -98,25 +142,38 @@ Set `ANTHROPIC_API_KEY` to let Claude parse free-form wording. Otherwise the rul
 
 ## Tests
 
+Backend (uses the `routine_test` Postgres database if it exists, otherwise in-memory SQLite):
+
 ```powershell
 cd backend; .venv\Scripts\python -m pytest -q
 ```
 
-20 tests cover the 15 required cases (faculty, room and batch double-booking; lab in a classroom; capacity; availability;
-weekly hours; split labs; shared faculty; strategy comparison; impossible-request diagnostics; manual move conflicts and
-suggestions; partial and full regeneration; adding a batch; export/import round trip) plus the parser, the assistant,
-publish validation, RBAC, and maintenance and breaks. Tests use the `routine_test` Postgres database if it exists,
-otherwise SQLite.
+Frontend type check, lint and production build:
 
-## Layout
+```powershell
+cd frontend; npx tsc --noEmit; npx eslint src; npm run build
+```
+
+34 backend tests. 20 cover the 15 required cases (faculty, room and batch double-booking; lab in a classroom; capacity;
+availability; weekly hours; split labs; shared faculty; strategy comparison; impossible-request diagnostics; manual move
+conflicts and suggestions; partial and full regeneration; adding a batch; export/import round trip) plus the parser, the
+assistant, publish validation, RBAC, and maintenance and breaks. The other 14 add and edit every resource through the
+API and check that reversed time ranges are rejected.
+
+## Code layout
 
 ```
-backend/app/
-  main.py            REST API
-  models.py          normalized schema
-  scheduler/         problem, builder, solver, validator, diagnostics, metrics
-  services/          routines (generate/edit/regenerate/publish), assistant, exporting, views
-  seed.py
-backend/tests/
-frontend/src/app/(app)/   dashboard, generate, timetable, routines, assistant, published, resource pages
+backend/
+  app/
+    main.py            REST API
+    models.py          normalized schema
+    schemas.py         request validation
+    scheduler/         problem, builder, solver, validator, diagnostics, metrics
+    services/          routines (generate/edit/regenerate/publish), assistant, exporting, views
+    seed.py            demo data
+  tests/
+frontend/
+  src/app/(app)/       dashboard, generate, timetable, routines, assistant, published, resource pages
+  src/components/      timetable grid, resource manager (add/edit forms), shadcn/ui
+  src/lib/api.ts       API client
 ```

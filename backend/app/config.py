@@ -10,10 +10,23 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+def _resolve_sqlite(url: str) -> str:
+    """Anchor a relative SQLite path (sqlite:///./routine.db) to backend/, whatever the working directory."""
+    prefix = "sqlite:///"
+    if url.startswith(prefix) and not url.startswith("sqlite:////"):
+        path = url[len(prefix):]
+        if path and path != ":memory:" and not Path(path).is_absolute():
+            return prefix + (BACKEND_DIR / path).resolve().as_posix()
+    return url
+
+
 class Settings:
     def __init__(self) -> None:
-        self.database_url: str = os.getenv(
-            "DATABASE_URL", "postgresql+psycopg://routine:routine@localhost:55432/routine"
+        self.database_url: str = _resolve_sqlite(
+            os.getenv("DATABASE_URL", "postgresql+psycopg://routine:routine@localhost:55432/routine")
         )
         self.jwt_secret: str = os.getenv("JWT_SECRET", "dev-only-secret-change-me-in-production-0123456789")
         self.jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
