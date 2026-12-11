@@ -18,7 +18,8 @@ const sessionFields: Field[] = [
     help: 'Lunch/prayer breaks, e.g. [{"label":"Lunch & Prayer","start":"13:00","end":"14:00","days":null}]',
     render: (r) => (r.breaks ?? []).map((b: { label: string; start: string; end: string }) => `${b.label} ${b.start}-${b.end}`).join(", "),
   },
-  { name: "max_continuous_minutes", label: "Max continuous (min)", type: "number", default: 180, hideInTable: true },
+  { name: "max_continuous_minutes", label: "Max classes in a row (min)", type: "number", default: 180, hideInTable: true },
+  { name: "min_rest_minutes", label: "Break after that (min, 0 = off)", type: "number", default: 90, hideInTable: true },
 ];
 
 const deptFields: Field[] = [

@@ -59,7 +59,11 @@ def _migrate(eng) -> None:
     from sqlalchemy import inspect, text
 
     insp = inspect(eng)
-    if "course_assignments" not in insp.get_table_names():
+    tables = insp.get_table_names()
+    if "academic_sessions" in tables and "min_rest_minutes" not in {c["name"] for c in insp.get_columns("academic_sessions")}:
+        with eng.begin() as conn:
+            conn.execute(text("ALTER TABLE academic_sessions ADD COLUMN min_rest_minutes INTEGER NOT NULL DEFAULT 90"))
+    if "course_assignments" not in tables:
         return
     cols = {c["name"] for c in insp.get_columns("course_assignments")}
     old_unique = [

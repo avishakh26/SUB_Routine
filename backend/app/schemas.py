@@ -60,7 +60,8 @@ class AcademicSessionIn(BaseModel):
     day_end: str = "17:00"
     slot_minutes: int = Field(30, ge=10, le=120)
     breaks: list[BreakSpec] = []
-    max_continuous_minutes: int = 180
+    max_continuous_minutes: int = Field(180, ge=30, le=720)
+    min_rest_minutes: int = Field(90, ge=0, le=480)
     v_time = field_validator("day_start", "day_end")(_hhmm)
     v_order = _ordered("day_start", "day_end", "day end")
 

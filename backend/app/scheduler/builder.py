@@ -29,6 +29,7 @@ def build_grid(sess: m.AcademicSession, extra_breaks: list[dict] | None = None) 
         day_end=to_min(sess.day_end),
         slot_minutes=sess.slot_minutes,
         max_continuous_slots=max(1, (sess.max_continuous_minutes or 180) // sess.slot_minutes),
+        min_rest_slots=-(-(sess.min_rest_minutes or 0) // sess.slot_minutes),
     )
     for b in list(sess.breaks or []) + list(extra_breaks or []):
         days = b.get("days") or grid.working_days
@@ -345,4 +346,17 @@ def build_groups(problem: Problem, constraints: list, room_avail: list | None = 
             groups.append(
                 Group(key, "BATCH_DAILY_LIMIT", desc, fix, batch_daily_cap=(bid, int(round(float(p["hours"]) * 60 / grid.slot_minutes))))
             )
+    # ---- continuous classes: at most N hours in a row, then a rest
+    if grid.min_rest_slots > 0:
+        mx = grid.max_continuous_slots * grid.slot_minutes
+        rest = grid.min_rest_slots * grid.slot_minutes
+        groups.append(
+            Group(
+                key="continuous_limit",
+                kind="CONTINUOUS_CLASSES",
+                label=f"At most {mx / 60:g}h of classes in a row, then a {rest / 60:g}h break",
+                fix="Raise 'Max continuous' or lower 'Min rest' in Settings → Academic sessions, extend the day, or add a working day.",
+                continuous_limit=True,
+            )
+        )
     return groups

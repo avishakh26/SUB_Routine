@@ -43,6 +43,7 @@ def seed(db: Session) -> None:
         slot_minutes=30,
         breaks=[{"label": "Lunch & Prayer", "start": "13:00", "end": "14:00", "days": None}],
         max_continuous_minutes=180,
+        min_rest_minutes=90,
     )
     db.add(sess)
     db.flush()

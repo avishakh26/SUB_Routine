@@ -112,6 +112,32 @@ class ModelBuilder:
     def active_groups(self) -> list[Group]:
         return [grp for grp in self.p.groups if grp.key not in self.relaxed]
 
+    def _continuous_limit(self, by_group, lt) -> None:
+        """No student group has more than L class slots in any window of L + R slots: at most
+        L in a row, and after that R free slots (breaks count) before the next class."""
+        g, m = self.g, self.m
+        L, R, S = g.max_continuous_slots, g.min_rest_slots, g.slots_per_day
+        W = min(S, L + R)
+        for sess in by_group.values():
+            keys = [s.key for s in sess if s.key in self.x]
+            if sum(self.p.session(k).length for k in keys) <= L:
+                continue
+            for d in g.working_days:
+                for w in range(0, max(1, S - W + 1)):
+                    terms = []
+                    for k in keys:
+                        ln = self.p.session(k).length
+                        for (dd, st), v in self.x[k].items():
+                            if dd != d:
+                                continue
+                            ov = min(st + ln, w + W) - max(st, w)
+                            if ov > 0:
+                                terms.append(ov * v)
+                    if terms:
+                        c = m.add(sum(terms) <= L)
+                        if lt is not None:
+                            c.only_enforce_if(lt)
+
     # --------------------------------------------------------------- build
     def build(self) -> None:
         p, g, m = self.p, self.g, self.m
@@ -269,6 +295,8 @@ class ModelBuilder:
                         c = m.add(load(by_batch[gk], d) <= cap)
                         if lt is not None:
                             c.only_enforce_if(lt)
+            if grp.continuous_limit:
+                self._continuous_limit(by_batch, lt)
             if grp.distinct_days_ca is not None:
                 keys = [s.key for s in p.sessions if s.ca_id == grp.distinct_days_ca and s.key in self.day_expr]
                 for d in g.working_days:

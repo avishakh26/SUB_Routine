@@ -29,6 +29,7 @@ HARD_TYPES = {
     "PINNED_DAY_VIOLATION": "Course day rule violated",
     "SAME_DAY_REPEAT": "Course repeated on the same day",
     "BATCH_DAILY_LIMIT": "Batch daily hour cap exceeded",
+    "CONTINUOUS_CLASSES": "Too many hours of classes in a row",
     "UNSCHEDULED": "Class not scheduled",
     "UNKNOWN_ROOM": "Unknown room",
 }
@@ -278,4 +279,37 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
         f = problem.faculty[fid]
         if total > f.max_week_slots:
             add(Conflict("FACULTY_WEEKLY_LIMIT", f"{f.name} teaches {hrs(total):g}h per week (cap {hrs(f.max_week_slots):g}h).", faculty_ids=[fid]), ("FW", fid))
+    # ------------------------------------------------------------ continuous classes + rest
+    if any(grp.continuous_limit for grp in problem.groups):
+        L, R = g.max_continuous_slots, g.min_rest_slots
+        W = min(S, L + R)
+        by_gday: dict[tuple, list[Placement]] = defaultdict(list)
+        for p in known:
+            for gk in problem.session(p.key).groups:
+                by_gday[(gk, p.day)].append(p)
+        for (gk, day), ps in sorted(by_gday.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+            occ: dict[int, Placement] = {}
+            for p in ps:
+                for k in p.slots:
+                    occ[k] = p
+            for w in range(0, max(1, S - W + 1)):
+                inside = [k for k in range(w, w + W) if k in occ]
+                if len(inside) > L:
+                    first, last = min(inside), max(inside)
+                    involved = sorted({ckey(occ[k].key) for k in inside})
+                    add(
+                        Conflict(
+                            "CONTINUOUS_CLASSES",
+                            f"{problem.group_label(gk)} has {len(inside) * g.slot_minutes / 60:g}h of classes on {DAY_NAMES[day]} "
+                            f"{g.slot_start_time(first)}-{g.slot_end_time(last)} without a {R * g.slot_minutes / 60:g}h break "
+                            f"(max {L * g.slot_minutes / 60:g}h in a row).",
+                            day=day,
+                            start=g.slot_start_time(first),
+                            end=g.slot_end_time(last),
+                            classes=involved,
+                            batch_ids=[gk[0]],
+                        ),
+                        ("CONT", gk, day),
+                    )
+                    break
     return out

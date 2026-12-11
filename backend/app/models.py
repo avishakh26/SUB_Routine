@@ -66,6 +66,9 @@ class AcademicSession(Base):
     # [{"label": "Lunch & Prayer", "start": "13:00", "end": "14:00", "days": null}]
     breaks: Mapped[list] = mapped_column(JSON, default=list)
     max_continuous_minutes: Mapped[int] = mapped_column(Integer, default=180)
+    # After max_continuous_minutes of classes a batch/section needs at least this much free time
+    # (breaks count). 0 turns the rule off.
+    min_rest_minutes: Mapped[int] = mapped_column(Integer, default=90, server_default="90")
 
 
 class Semester(Base):

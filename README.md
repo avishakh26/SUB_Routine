@@ -122,6 +122,13 @@ batch's total then follows its sections. Under **Course Assignments**, the Secti
 The scheduler never gives a section two classes at once, sizes rooms by the real headcount, and the batch view,
 PDF and Excel exports show one timetable per section (merged classes appear in each section's timetable).
 
+## Continuous classes
+
+No batch or section has more than 3 hours of classes in a row; after 3 hours it gets at least a 1.5-hour break
+(the lunch break counts) before its next class. Both numbers are in **Settings → Academic sessions** ("Max classes in
+a row" and "Break after that"; set the break to 0 to switch the rule off). The validator reports a routine that breaks
+the rule as a conflict, and "Regenerate" re-places only the classes involved.
+
 ## How scheduling works
 
 1. **Build the problem** (`scheduler/builder.py`): every course assignment becomes weekly sessions (theory hours split
@@ -166,11 +173,11 @@ Frontend type check, lint and production build:
 cd frontend; npx tsc --noEmit; npx eslint src; npm run build
 ```
 
-40 backend tests. 20 cover the 15 required cases (faculty, room and batch double-booking; lab in a classroom; capacity;
+43 backend tests. 20 cover the 15 required cases (faculty, room and batch double-booking; lab in a classroom; capacity;
 availability; weekly hours; split labs; shared faculty; strategy comparison; impossible-request diagnostics; manual move
 conflicts and suggestions; partial and full regeneration; adding a batch; export/import round trip) plus the parser, the
 assistant, publish validation, RBAC, and maintenance and breaks. 14 add and edit every resource through the API and
-check that reversed time ranges are rejected; 6 cover sections, merged classes, exports and the database upgrade.
+check that reversed time ranges are rejected; 6 cover sections, merged classes, exports and the database upgrade; 3 cover the 3-hour / 1.5-hour-break rule.
 
 ## Code layout
 

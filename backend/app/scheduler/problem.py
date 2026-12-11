@@ -34,6 +34,8 @@ class Grid:
     breaks: dict[int, set[int]] = field(default_factory=dict)
     break_labels: dict[tuple[int, int], str] = field(default_factory=dict)
     max_continuous_slots: int = 6
+    # free slots needed after max_continuous_slots of classes (0 = no limit on continuous classes)
+    min_rest_slots: int = 0
 
     @property
     def slots_per_day(self) -> int:
@@ -217,6 +219,9 @@ class Group:
     room_blocks: list[tuple[int, int, set[int]]] = field(default_factory=list)
     # batch daily max load (batch_id, slots)
     batch_daily_cap: tuple[int, int] | None = None
+    # every student group: at most max_continuous_slots of class in any
+    # (max_continuous_slots + min_rest_slots) window
+    continuous_limit: bool = False
 
 
 @dataclass
