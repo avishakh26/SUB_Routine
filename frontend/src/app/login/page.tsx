@@ -33,7 +33,7 @@ export default function LoginPage() {
       <Card className="w-full max-w-sm shadow-lg">
         <CardHeader className="text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/stamford-wordmark.png" alt="Stamford University Bangladesh" width={640} height={249} className="mx-auto mb-2 w-full rounded-lg" />
+          <img src="/stamford-logo.svg" alt="Stamford University Bangladesh" width={731} height={282} className="mx-auto mb-2 w-full rounded-lg" />
           <CardTitle className="text-xl">Routine Committee</CardTitle>
           <CardDescription>AI-powered academic routine generator — sign in to continue</CardDescription>
         </CardHeader>

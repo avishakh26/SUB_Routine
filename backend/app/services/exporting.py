@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import io
+import re
+from functools import lru_cache
 from pathlib import Path
 from collections import defaultdict
 from datetime import datetime
@@ -13,7 +15,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.graphics.shapes import Drawing, Path as GPath, Rect
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -112,16 +115,52 @@ def _header_lines(db: Session, detail: dict) -> list[str]:
 
 
 # ============================================================================ PDF
-LOGO = Path(__file__).resolve().parent.parent / "assets" / "stamford-wordmark.png"
+LOGO = Path(__file__).resolve().parent.parent / "assets" / "stamford-logo.svg"
+
+
+@lru_cache(maxsize=1)
+def _logo_shapes() -> tuple[float, float, str, list[list[tuple[float, float]]]] | None:
+    """Read the logo SVG (a background rect plus one M/L/Z path) into polygons."""
+    if not LOGO.exists():
+        return None
+    src = LOGO.read_text(encoding="utf-8")
+    w, h = (float(v) for v in re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', src).groups())
+    bg = re.search(r'<rect[^>]*fill="(#[0-9a-fA-F]{6})"', src)
+    d = re.search(r'<path[^>]* d="([^"]+)"', src).group(1)
+    polys = []
+    for sub in re.findall(r"M([^MZ]+)Z", d):
+        nums = [float(n) for n in re.findall(r"-?[\d.]+", sub)]
+        polys.append(list(zip(nums[0::2], nums[1::2])))
+    return w, h, bg.group(1) if bg else "", polys
+
+
+def _logo_drawing(height: float) -> Drawing | None:
+    """The SVG logo as reportlab vector graphics (stays sharp at any zoom)."""
+    shapes = _logo_shapes()
+    if not shapes:
+        return None
+    w, h, bg, polys = shapes
+    k = height / h
+    dr = Drawing(w * k, height)
+    if bg:
+        dr.add(Rect(0, 0, w * k, height, rx=10 * k, ry=10 * k, fillColor=colors.HexColor(bg), strokeColor=None))
+    p = GPath(fillColor=colors.white, strokeColor=None, fillMode=0)  # 0 = even-odd
+    for poly in polys:
+        (x, y), rest = poly[0], poly[1:]
+        p.moveTo(x * k, height - y * k)
+        for x, y in rest:
+            p.lineTo(x * k, height - y * k)
+        p.closePath()
+    dr.add(p)
+    return dr
 
 
 def _pdf_title(text: str, style) -> list:
     """University logo (when present) beside the university name."""
-    if not LOGO.exists():
+    logo = _logo_drawing(11 * mm)
+    if logo is None:
         return [Paragraph(text, style)]
-    h = 11 * mm
-    logo = Image(str(LOGO), width=h * 640 / 249, height=h)
-    t = Table([[logo, Paragraph(text, style)]], colWidths=[h * 640 / 249 + 3 * mm, None])
+    t = Table([[logo, Paragraph(text, style)]], colWidths=[logo.width + 3 * mm, None])
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
     return [t]
 
