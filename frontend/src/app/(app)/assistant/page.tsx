@@ -120,7 +120,7 @@ export default function AssistantPage() {
             <option value="">(latest routine)</option>
             {routines.map((r) => (
               <option key={r.routine_id} value={r.routine_id}>
-                #{r.routine_id} {r.name}
+                #{r.routine_id} {r.name}{r.batch_codes?.length ? ` · batches ${r.batch_codes.join(", ")}` : ""}
               </option>
             ))}
           </NativeSelect>

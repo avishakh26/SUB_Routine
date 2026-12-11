@@ -49,4 +49,61 @@ def get_db() -> Iterator[Session]:
 def init_db(bind=None) -> None:
     from . import models  # noqa: F401  (register tables)
 
-    Base.metadata.create_all(bind=bind or engine)
+    eng = bind or engine
+    Base.metadata.create_all(bind=eng)
+    _migrate(eng)
+
+
+def _migrate(eng) -> None:
+    """Bring databases created before sections existed up to date (idempotent)."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(eng)
+    if "course_assignments" not in insp.get_table_names():
+        return
+    cols = {c["name"] for c in insp.get_columns("course_assignments")}
+    old_unique = [
+        u for u in insp.get_unique_constraints("course_assignments") if set(u["column_names"]) == {"course_id", "batch_id"}
+    ]
+    if "section_ids" in cols and not old_unique:
+        return
+    with eng.begin() as conn:
+        if "section_ids" not in cols:
+            conn.execute(text("ALTER TABLE course_assignments ADD COLUMN section_ids JSON"))
+        if old_unique and eng.dialect.name != "sqlite":
+            for u in old_unique:
+                conn.execute(text(f'ALTER TABLE course_assignments DROP CONSTRAINT "{u["name"]}"'))
+    if old_unique and eng.dialect.name == "sqlite":
+        _sqlite_rebuild_course_assignments(eng)
+
+
+def _sqlite_rebuild_course_assignments(eng) -> None:
+    """SQLite cannot drop a constraint, so rebuild the table (sqlite.org/lang_altertable.html, steps 1-12).
+
+    The new table is created under a temporary name and renamed last, so foreign keys in
+    other tables (scheduled_classes) keep pointing at "course_assignments"."""
+    from sqlalchemy.schema import CreateTable
+
+    from . import models as m
+
+    table = m.CourseAssignment.__table__
+    ddl = str(CreateTable(table).compile(dialect=eng.dialect)).replace(
+        "CREATE TABLE course_assignments", "CREATE TABLE _ca_new", 1
+    )
+    names = ", ".join(c.name for c in table.columns)
+    raw = eng.raw_connection()
+    try:
+        cur = raw.cursor()
+        cur.execute("PRAGMA foreign_keys=OFF")  # must be outside a transaction
+        cur.execute("BEGIN")
+        cur.execute(ddl)
+        cur.execute(f"INSERT INTO _ca_new ({names}) SELECT {names} FROM course_assignments")
+        cur.execute("DROP TABLE course_assignments")
+        cur.execute("ALTER TABLE _ca_new RENAME TO course_assignments")
+        cur.execute("COMMIT")
+        cur.execute("PRAGMA foreign_keys=ON")
+        bad = cur.execute("PRAGMA foreign_key_check").fetchall()
+        if bad:
+            raise RuntimeError(f"Foreign key check failed after migrating course_assignments: {bad[:5]}")
+    finally:
+        raw.close()

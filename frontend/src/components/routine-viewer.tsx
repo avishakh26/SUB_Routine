@@ -55,6 +55,29 @@ export function RoutineViewer({
 
   const typeById = useMemo(() => new Map(roomTypes.map((t) => [t.id, t])), [roomTypes]);
 
+  /** Student groups: every section of a batch with sections, otherwise the batch itself.
+   *  A merged or whole-batch class belongs to every section that attends it. */
+  const groups = useMemo(() => {
+    const list = detail.routine.batches?.length
+      ? detail.routine.batches
+      : options.batches.map((b) => ({ id: b.batch_id, code: b.batch_code, student_count: b.student_count, sections: [] }));
+    return list.flatMap((b) => {
+      const c0 = classes.find((c) => c.batch_id === b.id);
+      const info = { batchId: b.id, semester: c0?.semester ?? "", sectioned: b.sections.length > 0 };
+      const sub = [c0?.department, c0?.semester].filter(Boolean).join(" · ");
+      if (!b.sections.length)
+        return [{ ...info, key: `b${b.id}`, short: b.code, title: `Batch ${b.code}`, subtitle: [sub, `${b.student_count} students`].filter(Boolean).join(" · "), has: (c: ClassItem) => c.batch_id === b.id }];
+      return b.sections.map((s) => ({
+        ...info,
+        key: `b${b.id}s${s.id}`,
+        short: `${b.code} ${s.name}`,
+        title: `Batch ${b.code} – Section ${s.name}`,
+        subtitle: [sub, `${s.student_count} students`].filter(Boolean).join(" · "),
+        has: (c: ClassItem) => c.batch_id === b.id && (c.section_ids ?? []).includes(s.id),
+      }));
+    });
+  }, [detail.routine.batches, options.batches, classes]);
+
   const filtered = classes.filter(
     (c) =>
       (!fBatch || String(c.batch_id) === fBatch) &&
@@ -70,18 +93,19 @@ export function RoutineViewer({
     const dayRows = (items: ClassItem[], keyPrefix: string, roomId?: number): GridRow[] =>
       days.map((d) => ({ key: `${keyPrefix}-${d}`, label: grid.day_names[String(d)], day: d, classes: items.filter((c) => c.day === d), roomId }));
     if (view === "batch") {
-      for (const b of options.batches) {
-        if (fBatch && String(b.batch_id) !== fBatch) continue;
-        const items = filtered.filter((c) => c.batch_id === b.batch_id);
+      // one timetable per student group: each section, or the whole batch when it has none
+      for (const g of groups) {
+        if (fBatch && String(g.batchId) !== fBatch) continue;
+        const items = filtered.filter(g.has);
         if (!items.length && (fFaculty || fRoom || fSem)) continue;
-        out.push({ key: `b${b.batch_id}`, title: `Batch ${b.batch_code}`, subtitle: `${b.department} · ${b.semester}`, rows: dayRows(items, `b${b.batch_id}`), show: { faculty: true, room: true } });
+        out.push({ key: g.key, title: g.title, subtitle: g.subtitle, rows: dayRows(items, g.key), show: { faculty: true, room: true, merged: g.sectioned } });
       }
     } else if (view === "master") {
       const rows: GridRow[] = [];
       for (const d of days)
-        for (const b of options.batches) {
-          if (fBatch && String(b.batch_id) !== fBatch) continue;
-          rows.push({ key: `m${d}-${b.batch_id}`, label: `${grid.day_short[String(d)]} · ${b.batch_code}`, sublabel: b.semester, day: d, classes: filtered.filter((c) => c.day === d && c.batch_id === b.batch_id) });
+        for (const g of groups) {
+          if (fBatch && String(g.batchId) !== fBatch) continue;
+          rows.push({ key: `m${d}-${g.key}`, label: `${grid.day_short[String(d)]} · ${g.short}`, sublabel: g.semester, day: d, classes: filtered.filter((c) => c.day === d && g.has(c)) });
         }
       out.push({ key: "master", title: "Master routine — all batches", subtitle: detail.routine.batch_codes.join(", "), rows, show: { faculty: true, room: true } });
     } else if (view === "faculty") {
@@ -106,7 +130,7 @@ export function RoutineViewer({
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, filtered, days, options, rooms, typeById, fBatch, fFaculty, fRoom, fSem]);
+  }, [view, filtered, days, options, groups, rooms, typeById, fBatch, fFaculty, fRoom, fSem]);
 
   const anyFilter = fBatch || fFaculty || fRoom || fDay || fSem;
 

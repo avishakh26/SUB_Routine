@@ -81,6 +81,7 @@ export default function RoutinesPage() {
                   </TableCell>
                   <TableCell className="font-medium">
                     #{r.routine_id} {r.name}
+                    {r.batch_codes?.length ? <span className="block text-xs text-muted-foreground">Batches {r.batch_codes.join(", ")}</span> : null}
                   </TableCell>
                   <TableCell>
                     <Badge variant={r.status === "published" ? "default" : "secondary"} className="capitalize">

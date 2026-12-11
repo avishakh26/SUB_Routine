@@ -302,7 +302,7 @@ def apply_edit(db: Session, routine, version, class_id: int, *, user_id: int | N
     p = next(p for p in er.placements if p.key == er.target)
     g = er.problem.grid
     room = er.problem.rooms.get(p.room_id)
-    note = f"Manual edit: {s.course_code} ({er.problem.batches[s.batch_id].code}) → {DAY_NAMES[p.day]} {g.slot_start_time(p.start)}, room {room.number if room else p.room_id}"
+    note = f"Manual edit: {s.course_code} ({er.problem.who(s)}) → {DAY_NAMES[p.day]} {g.slot_start_time(p.start)}, room {room.number if room else p.room_id}"
     if faculty_id is not None:
         note += f", faculty {er.problem.faculty[faculty_id].name}"
     for pl in er.placements:
@@ -325,7 +325,7 @@ def suggest_slots(problem: Problem, placements: list[Placement], key: tuple[int,
         for t in p.slots:
             if o.faculty_id == s.faculty_id:
                 fac_busy.add((p.day, t))
-            if o.batch_id == s.batch_id:
+            if set(o.groups) & set(s.groups):  # shares a section with the class being moved
                 batch_busy.add((p.day, t))
             room_busy.add((p.room_id, p.day, t))
         if p.ca_id == s.ca_id:

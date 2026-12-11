@@ -29,16 +29,22 @@ function singular(title: string): string {
 export type Field = {
   name: string;
   label: string;
-  type?: "text" | "number" | "select" | "days" | "checkbox" | "textarea" | "time" | "json";
+  type?: "text" | "number" | "select" | "multiselect" | "days" | "checkbox" | "textarea" | "time" | "json";
   /** static options or name of a lookup resource ("rooms", "batches", …) */
   options?: { value: string | number; label: string }[];
   lookup?: string;
   lookupLabel?: (r: Row) => string;
+  /** keep only lookup rows that fit the current form, e.g. sections of the chosen batch */
+  lookupFilter?: (r: Row, form: Row) => boolean;
+  /** multiselect: text shown when nothing is picked */
+  emptyLabel?: string;
   required?: boolean;
   nullable?: boolean;
   placeholder?: string;
   help?: string;
   hideInTable?: boolean;
+  /** shown in the table only (computed column) */
+  hideInForm?: boolean;
   render?: (row: Row, lookups: Record<string, Row[]>) => React.ReactNode;
   default?: unknown;
   step?: string;
@@ -52,6 +58,8 @@ export function ResourceManager({
   writeRole = "committee",
   defaultFilter,
   extra,
+  refreshKey,
+  onChanged,
 }: {
   title: string;
   description?: string;
@@ -60,6 +68,10 @@ export function ResourceManager({
   writeRole?: Role;
   defaultFilter?: (r: Row) => boolean;
   extra?: React.ReactNode;
+  /** change this to make the table reload (e.g. after a related table changed) */
+  refreshKey?: number;
+  /** called after a row is saved or deleted */
+  onChanged?: () => void;
 }) {
   const { can } = useAuth();
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -99,34 +111,47 @@ export function ResourceManager({
     };
   }, [fetchAll]);
 
-  function optionsFor(f: Field) {
+  useEffect(() => {
+    if (refreshKey) load().catch((e) => toast.error(e.message));
+  }, [refreshKey, load]);
+
+  function optionsFor(f: Field, current?: Row) {
     if (f.options) return f.options;
-    return (lookups[f.lookup!] ?? []).map((r) => ({ value: r.id, label: f.lookupLabel ? f.lookupLabel(r) : r.name ?? r.code ?? String(r.id) }));
+    return (lookups[f.lookup!] ?? [])
+      .filter((r) => !current || !f.lookupFilter || f.lookupFilter(r, current))
+      .map((r) => ({ value: r.id, label: f.lookupLabel ? f.lookupLabel(r) : r.name ?? r.code ?? String(r.id) }));
   }
 
   function display(f: Field, row: Row): React.ReactNode {
     if (f.render) return f.render(row, lookups);
     const v = row[f.name];
+    if ((v === null || v === undefined || v === "") && f.type === "multiselect") return <span className="text-muted-foreground">{f.emptyLabel ?? "—"}</span>;
     if (v === null || v === undefined || v === "") return <span className="text-muted-foreground">—</span>;
     if (f.type === "checkbox") return v ? "Yes" : "No";
     if (f.type === "days") return (v as number[]).map((d) => DAY_SHORT[d]).join(", ");
     if (f.type === "select") return optionsFor(f).find((o) => String(o.value) === String(v))?.label ?? String(v);
+    if (f.type === "multiselect") {
+      const labels = (v as unknown[]).map((x) => optionsFor(f).find((o) => String(o.value) === String(x))?.label ?? String(x));
+      return labels.length ? labels.join(" + ") : <span className="text-muted-foreground">{f.emptyLabel ?? "—"}</span>;
+    }
     if (f.type === "json") return <code className="text-xs">{JSON.stringify(v)}</code>;
     return String(v);
   }
 
   function openForm(row: Row | null) {
     const init: Row = {};
-    for (const f of fields) {
+    for (const f of fields.filter((x) => !x.hideInForm)) {
       const v = row ? row[f.name] : f.default;
-      init[f.name] = f.type === "json" ? JSON.stringify(v ?? {}, null, 0) : v ?? (f.type === "checkbox" ? false : f.type === "days" ? (f.nullable ? null : []) : "");
+      init[f.name] = f.type === "json" ? JSON.stringify(v ?? {}, null, 0) : v ?? (f.type === "checkbox" ? false : f.type === "multiselect" ? [] : f.type === "days" ? (f.nullable ? null : []) : "");
     }
     setForm(init);
     setEditing(row ?? {});
   }
 
+  const formFields = fields.filter((f) => !f.hideInForm);
+
   async function save() {
-    const missing = fields.filter((f) => {
+    const missing = formFields.filter((f) => {
       if (!f.required || f.type === "checkbox" || f.type === "days") return false;
       const v = form[f.name];
       return v === null || v === undefined || String(v).trim() === "";
@@ -136,7 +161,7 @@ export function ResourceManager({
       return;
     }
     const body: Row = {};
-    for (const f of fields) {
+    for (const f of formFields) {
       let v = form[f.name];
       if (f.type === "number") {
         v = v === "" || v === null ? null : Number(v);
@@ -146,6 +171,11 @@ export function ResourceManager({
         }
       }
       else if (f.type === "select") v = v === "" || v === null ? null : isNaN(Number(v)) ? v : Number(v);
+      else if (f.type === "multiselect") {
+        const valid = new Set(optionsFor(f, form).map((o) => String(o.value)));
+        const picked = ((v as unknown[]) ?? []).filter((x) => valid.has(String(x))).map((x) => (isNaN(Number(x)) ? x : Number(x)));
+        v = picked.length ? picked : null;
+      }
       else if (f.type === "json") {
         try {
           v = v ? JSON.parse(v) : {};
@@ -164,6 +194,7 @@ export function ResourceManager({
       toast.success(`${singular(title)} saved`);
       setEditing(null);
       await load();
+      onChanged?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -177,6 +208,7 @@ export function ResourceManager({
       await api(`/${resource}/${row.id}`, { method: "DELETE" });
       toast.success("Deleted");
       await load();
+      onChanged?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Delete failed");
     }
@@ -262,8 +294,8 @@ export function ResourceManager({
             <DialogDescription>Fields marked * are required.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-3">
-            {fields.map((f) => (
-              <FieldInput key={f.name} field={f} value={form[f.name]} options={f.type === "select" ? optionsFor(f) : undefined} onChange={(v) => setForm((s) => ({ ...s, [f.name]: v }))} />
+            {formFields.map((f) => (
+              <FieldInput key={f.name} field={f} value={form[f.name]} options={f.type === "select" || f.type === "multiselect" ? optionsFor(f, form) : undefined} onChange={(v) => setForm((s) => ({ ...s, [f.name]: v }))} />
             ))}
           </div>
           <DialogFooter>
@@ -302,6 +334,30 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
         </NativeSelect>
       );
       break;
+    case "multiselect": {
+      const sel: string[] = ((value as unknown[]) ?? []).map(String);
+      input = options?.length ? (
+        <div className="flex flex-wrap gap-1.5">
+          {options.map((o) => {
+            const on = sel.includes(String(o.value));
+            return (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onChange(on ? sel.filter((x) => x !== String(o.value)) : [...sel, String(o.value)])}
+                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-blue-700 bg-blue-700 text-white" : "bg-background"}`}
+              >
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">{f.emptyLabel ?? "Nothing to choose from."}</p>
+      );
+      break;
+    }
     case "checkbox":
       input = (
         <label className="flex items-center gap-2 text-sm">

@@ -132,6 +132,24 @@ class BatchOut(BatchIn, ORM):
     id: int
 
 
+class SectionIn(BaseModel):
+    batch_id: int
+    name: str = Field(min_length=1, max_length=20)
+    student_count: int = Field(ge=1)
+
+    @field_validator("name")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("name is required")
+        return v
+
+
+class SectionOut(SectionIn, ORM):
+    id: int
+
+
 class FacultyIn(BaseModel):
     code: str
     name: str
@@ -189,7 +207,16 @@ class CourseAssignmentIn(BaseModel):
     preferred_days: Optional[list[int]] = None
     preferred_start: Optional[str] = None
     preferred_end: Optional[str] = None
+    # None / empty = whole batch; one id = that section; several ids = merged sections
+    section_ids: Optional[list[int]] = None
     v_time = field_validator("preferred_start", "preferred_end")(_hhmm)
+
+    @field_validator("section_ids")
+    @classmethod
+    def _sections(cls, v):
+        if not v:
+            return None
+        return sorted(set(v))
     v_order = _ordered("preferred_start", "preferred_end", "preferred end")
 
 

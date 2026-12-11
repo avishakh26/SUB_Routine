@@ -62,6 +62,7 @@ export interface RoutineSummary {
   versions?: number;
   run_key?: string;
   batch_ids?: number[];
+  batch_codes?: string[];
 }
 
 export interface Diagnostics {
@@ -103,6 +104,12 @@ export interface ClassItem {
   course_type: "Theory" | "Lab";
   batch_id: number;
   batch_code: string;
+  /** sections attending ([] when the batch has no sections) */
+  section_ids: number[];
+  /** "" = whole batch, "A" = one section, "A+B" = merged sections */
+  section_label: string;
+  is_merged: boolean;
+  student_count: number;
   semester: string;
   department: string;
   faculty_id: number;
@@ -137,6 +144,9 @@ export interface RoutineDetail {
     run_key: string;
     batch_ids: number[];
     batch_codes: string[];
+    batches: { id: number; code: string; student_count: number; sections: { id: number; name: string; student_count: number }[] }[];
+    /** batches with course assignments that this routine does not include */
+    missing_batches: { id: number; code: string }[];
     created_at: string | null;
     academic_session: string;
   };

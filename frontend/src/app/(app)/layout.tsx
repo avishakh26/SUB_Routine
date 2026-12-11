@@ -8,7 +8,6 @@ import {
   BookOpen,
   Building2,
   CalendarCheck2,
-  CalendarClock,
   CalendarRange,
   GraduationCap,
   LayoutDashboard,
@@ -105,11 +104,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <div className="mb-6 flex items-center gap-2 px-2 text-white">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-white/15">
-            <CalendarClock className="size-5" />
-          </div>
-          <div className="leading-tight">
+        <div className="mb-6 space-y-2 px-1 text-white">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/stamford-wordmark.png" alt="Stamford University Bangladesh" width={640} height={249} className="w-full rounded-md" />
+          <div className="px-1 leading-tight">
             <p className="font-semibold">Routine Committee</p>
             <p className="text-xs text-blue-200/80">AI Routine Generator</p>
           </div>

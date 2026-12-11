@@ -24,6 +24,7 @@ import { RoutineViewer } from "@/components/routine-viewer";
 import type { GridRow } from "@/components/timetable-grid";
 import { NativeSelect } from "@/components/native-select";
 import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -143,6 +144,20 @@ export default function TimetablePage() {
     await refreshList();
   }
 
+  async function addMissingBatches() {
+    if (!detail) return;
+    const ids = detail.routine.missing_batches.map((b) => b.id);
+    const out = await run("Adding batches…", () =>
+      api<{ ok: boolean; moved?: number; diagnostics?: { summary: string } }>(`/routines/${rid}/regenerate`, { method: "POST", json: { mode: "partial", add_batch_ids: ids } }),
+    );
+    if (!out) return;
+    if (out.ok) toast.success(`Added batch ${detail.routine.missing_batches.map((b) => b.code).join(", ")} to this routine`);
+    else toast.error(out.diagnostics?.summary ?? "Could not fit the new batches; try Generate & Compare for a fresh routine");
+    setVersionId(null);
+    await load();
+    await refreshList();
+  }
+
   async function validate() {
     const s = await run("Validating…", () => api<RoutineSummary>(`/routines/${rid}/validate`, { method: "POST" }));
     if (!s) return;
@@ -202,7 +217,7 @@ export default function TimetablePage() {
             {routines.length === 0 && <option value="">No routines yet — generate one first</option>}
             {routines.map((r) => (
               <option key={r.routine_id} value={r.routine_id}>
-                #{r.routine_id} {r.name} {r.status === "published" ? "· PUBLISHED" : ""}
+                #{r.routine_id} {r.name}{r.batch_codes?.length ? ` · batches ${r.batch_codes.join(", ")}` : ""} {r.status === "published" ? "· PUBLISHED" : ""}
               </option>
             ))}
           </NativeSelect>
@@ -220,6 +235,22 @@ export default function TimetablePage() {
 
       {detail && (
         <>
+          {detail.routine.missing_batches?.length > 0 && (
+            <Alert className="border-amber-300 bg-amber-50 print:hidden">
+              <AlertTriangle className="text-amber-700" />
+              <AlertTitle>
+                This routine does not include batch {detail.routine.missing_batches.map((b) => b.code).join(", ")}
+              </AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center gap-3">
+                <span>
+                  It was generated for batch {detail.routine.batch_codes.join(", ")}. Add the missing batches here (existing classes stay where they are), or generate a new routine under Generate &amp; Compare.
+                </span>
+                <Button size="sm" onClick={addMissingBatches} disabled={!!busy}>
+                  Add missing batches
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             {detail.version.is_valid ? (
               <Badge className="bg-emerald-600"><CheckCircle2 /> Conflict-free</Badge>

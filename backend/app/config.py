@@ -30,7 +30,7 @@ class Settings:
         )
         self.jwt_secret: str = os.getenv("JWT_SECRET", "dev-only-secret-change-me-in-production-0123456789")
         self.jwt_expire_minutes: int = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
-        self.university_name: str = os.getenv("UNIVERSITY_NAME", "Northbridge University of Science & Technology")
+        self.university_name: str = os.getenv("UNIVERSITY_NAME", "Stamford University Bangladesh")
         self.cors_origins: list[str] = os.getenv(
             "CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
         ).split(",")

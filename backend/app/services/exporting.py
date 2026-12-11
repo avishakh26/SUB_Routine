@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 from collections import defaultdict
 from datetime import datetime
 
@@ -12,7 +13,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,7 @@ from ..config import get_settings
 from ..scheduler.builder import build_problem
 from ..scheduler.problem import DAY_NAMES, Placement
 from .routines import RoutineError, _new_routine, _summary, save_version
-from .views import routine_detail
+from .views import assignment_section_label, routine_detail, student_groups
 
 VIEWS = ("batch", "master", "faculty", "room")
 THEORY_BG, LAB_BG, BREAK_BG = "#DBEAFE", "#DCFCE7", "#E5E7EB"
@@ -42,13 +43,21 @@ def _sections(detail: dict, view: str, ids: list[int] | None = None) -> list[dic
         return groups, labels
 
     out = []
+    groups_ = student_groups(detail)
     if view == "master":
         bcodes = sorted({c["batch_code"] for c in classes})
         rows = []
         for d in days:
-            for bc in bcodes:
-                rows.append((f"{DAY_NAMES[d][:3]} · {bc}", d, [c for c in classes if c["day"] == d and c["batch_code"] == bc]))
+            for grp in groups_:
+                rows.append((f"{DAY_NAMES[d][:3]} · {grp['short']}", d, [c for c in grp["classes"] if c["day"] == d]))
         out.append({"title": "Master Routine – All Batches", "subtitle": f"Batches: {', '.join(bcodes)}", "rows": rows, "show": ("batch", "faculty", "room")})
+        return out
+    if view == "batch":
+        for grp in groups_:
+            if ids and grp["batch_id"] not in ids:
+                continue
+            rows = [(DAY_NAMES[d], d, [c for c in grp["classes"] if c["day"] == d]) for d in days]
+            out.append({"title": grp["title"], "subtitle": grp["subtitle"], "rows": rows, "show": ("faculty", "room", "merged")})
         return out
     key = {"batch": ("batch_id", "batch_code"), "faculty": ("faculty_id", "faculty_name"), "room": ("room_id", "room_number")}[view]
     groups, labels = by(*key)
@@ -75,7 +84,9 @@ def _sections(detail: dict, view: str, ids: list[int] | None = None) -> list[dic
 def _cell_text(c: dict, show: tuple) -> list[str]:
     lines = [f"{c['course_code']} ({c['course_type']})", c["course_name"]]
     if "batch" in show:
-        lines.append(f"Batch {c['batch_code']}")
+        lines.append(f"Batch {c['batch_code']}" + (f" Sec {c['section_label']}" if c.get("section_label") else ""))
+    if "merged" in show and c.get("is_merged"):
+        lines.append(f"Merged: Sec {c['section_label']}" if c.get("section_label") else "All sections together")
     if "faculty" in show:
         lines.append(c["faculty_name"])
     if "room" in show:
@@ -101,6 +112,20 @@ def _header_lines(db: Session, detail: dict) -> list[str]:
 
 
 # ============================================================================ PDF
+LOGO = Path(__file__).resolve().parent.parent / "assets" / "stamford-wordmark.png"
+
+
+def _pdf_title(text: str, style) -> list:
+    """University logo (when present) beside the university name."""
+    if not LOGO.exists():
+        return [Paragraph(text, style)]
+    h = 11 * mm
+    logo = Image(str(LOGO), width=h * 640 / 249, height=h)
+    t = Table([[logo, Paragraph(text, style)]], colWidths=[h * 640 / 249 + 3 * mm, None])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    return [t]
+
+
 def export_pdf(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersion, view: str = "batch", ids: list[int] | None = None) -> bytes:
     if view not in VIEWS:
         raise RoutineError(f"view must be one of {VIEWS}")
@@ -118,7 +143,7 @@ def export_pdf(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersi
     story = []
     sections = _sections(detail, view, ids)
     if not sections:
-        story.append(Paragraph(hdr[0], h1))
+        story += _pdf_title(hdr[0], h1)
         story.append(Paragraph("No classes match this selection.", small))
     page_w = landscape(A4)[0] - 16 * mm
     label_w = 26 * mm if view == "master" else 20 * mm
@@ -126,7 +151,7 @@ def export_pdf(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersi
     for i, sec in enumerate(sections):
         if i:
             story.append(PageBreak())
-        story += [Paragraph(hdr[0], h1), Paragraph(hdr[1], small), Paragraph(hdr[2], small), Spacer(1, 3 * mm)]
+        story += [*_pdf_title(hdr[0], h1), Paragraph(hdr[1], small), Paragraph(hdr[2], small), Spacer(1, 3 * mm)]
         story += [Paragraph(sec["title"], h2), Paragraph(sec["subtitle"], small), Spacer(1, 2 * mm)]
         data = [["Day"] + [f"{s['start']}" for s in grid["slots"]]]
         style = [
@@ -181,7 +206,7 @@ def _runs(slots) -> list[tuple[int, int]]:
 
 
 # ============================================================================ Excel
-MASTER_COLUMNS = ["Day", "Start", "End", "Batch", "Course Code", "Course Name", "Type", "Session", "Faculty Code", "Faculty", "Room", "Room Type"]
+MASTER_COLUMNS = ["Day", "Start", "End", "Batch", "Section", "Course Code", "Course Name", "Type", "Session", "Faculty Code", "Faculty", "Room", "Room Type"]
 
 
 def export_xlsx(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersion) -> bytes:
@@ -201,13 +226,13 @@ def export_xlsx(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVers
         c = ws.cell(row=hr, column=j, value=col)
         c.font, c.fill, c.border = Font(bold=True, color="FFFFFF"), head_fill, border
     for i, c in enumerate(detail["classes"], start=hr + 1):
-        vals = [c["day_name"], c["start_time"], c["end_time"], c["batch_code"], c["course_code"], c["course_name"], c["course_type"], c["session_index"] + 1, c["faculty_code"], c["faculty_name"], c["room_number"], c["room_type"]]
+        vals = [c["day_name"], c["start_time"], c["end_time"], c["batch_code"], c.get("section_label") or "", c["course_code"], c["course_name"], c["course_type"], c["session_index"] + 1, c["faculty_code"], c["faculty_name"], c["room_number"], c["room_type"]]
         fill = PatternFill("solid", fgColor=(LAB_BG if c["course_type"] == "Lab" else THEORY_BG)[1:])
         for j, v in enumerate(vals, start=1):
             cell = ws.cell(row=i, column=j, value=v)
             cell.border = border
             cell.fill = fill
-    for j, w in enumerate([11, 7, 7, 8, 11, 32, 8, 8, 12, 24, 8, 16], start=1):
+    for j, w in enumerate([11, 7, 7, 8, 8, 11, 32, 8, 8, 12, 24, 8, 16], start=1):
         ws.column_dimensions[get_column_letter(j)].width = w
     ws.freeze_panes = ws.cell(row=hr + 1, column=1)
 
@@ -270,6 +295,7 @@ def export_bundle(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVe
         "classes": [
             {
                 "batch": c["batch_code"],
+                "section": c.get("section_label") or "",
                 "course": c["course_code"],
                 "session": c["session_index"],
                 "faculty": c["faculty_code"],
@@ -292,14 +318,21 @@ def import_bundle(db: Session, bundle: dict, *, user_id: int | None, name: str |
     batches = {b.code: b for b in db.scalars(select(m.Batch))}
     rooms = {r.number: r for r in db.scalars(select(m.Room))}
     faculty = {f.code: f for f in db.scalars(select(m.Faculty))}
-    cas = {(ca.batch.code, ca.course.code): ca for ca in db.scalars(select(m.CourseAssignment))}
+    cas: dict[tuple, m.CourseAssignment] = {}
+    by_course: dict[tuple, list] = defaultdict(list)
+    for ca in db.scalars(select(m.CourseAssignment)):
+        cas[(ca.batch.code, ca.course.code, assignment_section_label(ca))] = ca
+        by_course[(ca.batch.code, ca.course.code)].append(ca)
     day_idx = {n.lower(): i for i, n in enumerate(DAY_NAMES)} | {n[:3].lower(): i for i, n in enumerate(DAY_NAMES)}
     batch_ids = sorted({batches[c].id for c in bundle.get("batches", []) if c in batches} | {batches[r["batch"]].id for r in bundle["classes"] if r.get("batch") in batches})
     problem = build_problem(db, sess, batch_ids)
     g = problem.grid
     errors, placements, overrides = [], [], {}
     for i, row in enumerate(bundle.get("classes", []), start=1):
-        ca = cas.get((str(row.get("batch")), str(row.get("course"))))
+        bc, cc = str(row.get("batch")), str(row.get("course"))
+        ca = cas.get((bc, cc, str(row.get("section") or "")))
+        if ca is None and not row.get("section") and len(by_course.get((bc, cc), [])) == 1:
+            ca = by_course[(bc, cc)][0]  # older files without a section column
         room = rooms.get(str(row.get("room")))
         day = day_idx.get(str(row.get("day", "")).lower())
         if ca is None:
@@ -346,6 +379,7 @@ def xlsx_to_bundle(data: bytes) -> dict:
         classes.append(
             {
                 "batch": str(r[cols["Batch"]]),
+                "section": str(r[cols["Section"]] or "") if "Section" in cols else "",
                 "course": str(r[cols["Course Code"]]),
                 "session": int(r[cols["Session"]]) - 1,
                 "faculty": str(r[cols["Faculty Code"]]),

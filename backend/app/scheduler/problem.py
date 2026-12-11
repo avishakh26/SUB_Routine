@@ -107,12 +107,46 @@ class FacultyInfo:
 
 
 @dataclass
+class SectionInfo:
+    id: int
+    name: str
+    size: int
+
+
+# A student group is what may not have two classes at once: (batch_id, section_id),
+# with section_id 0 for a batch that has no sections.
+GroupKey = tuple[int, int]
+
+
+@dataclass
 class BatchInfo:
     id: int
     code: str
     size: int
     department: str = ""
     semester: str = ""
+    sections: dict[int, SectionInfo] = field(default_factory=dict)
+
+    def groups(self, section_ids) -> tuple[GroupKey, ...]:
+        """Student groups a class attends. None/empty section_ids = the whole batch."""
+        if not self.sections:
+            return ((self.id, 0),)
+        ids = [i for i in (section_ids or []) if i in self.sections] or sorted(self.sections)
+        return tuple((self.id, i) for i in sorted(ids))
+
+    def class_size(self, section_ids) -> int:
+        if not self.sections:
+            return self.size
+        return sum(self.sections[sid].size for _, sid in self.groups(section_ids))
+
+    def section_label(self, section_ids) -> str:
+        """'' for the whole batch, 'A' for one section, 'A+B' for merged sections."""
+        if not self.sections or not section_ids:
+            return ""
+        ids = [i for i in section_ids if i in self.sections]
+        if not ids or len(ids) == len(self.sections) and len(ids) > 1:
+            return ""
+        return "+".join(sorted(self.sections[i].name for i in ids))
 
 
 @dataclass
@@ -133,6 +167,11 @@ class SessionReq:
     allow_split: bool = False
     pref_days: list[int] | None = None
     pref_slots: set[int] | None = None
+    section_ids: list[int] | None = None
+    # filled by Problem from its batches: student groups attended, headcount, "A+B" label
+    groups: tuple = ()
+    size: int = 0
+    section_label: str = ""
 
     @property
     def key(self) -> tuple[int, int]:
@@ -218,9 +257,35 @@ class Problem:
 
     def reindex(self) -> None:
         self._by_key = {s.key: s for s in self.sessions}
+        for s in self.sessions:
+            b = self.batches[s.batch_id]
+            s.groups = b.groups(s.section_ids)
+            s.size = b.class_size(s.section_ids)
+            s.section_label = b.section_label(s.section_ids)
+
+    def who(self, s: SessionReq) -> str:
+        """'87' or '87 Sec A' or '87 Sec A+B': who attends a class, for messages."""
+        code = self.batches[s.batch_id].code
+        return f"{code} Sec {s.section_label}" if s.section_label else code
+
+    def who_ca(self, ca_id: int) -> str:
+        s = self._by_key.get((ca_id, 0))
+        return self.who(s) if s else self.batches[self.assignments[ca_id].batch_id].code
+
+    def group_label(self, gk: GroupKey) -> str:
+        b = self.batches[gk[0]]
+        return f"Batch {b.code} Section {b.sections[gk[1]].name}" if gk[1] else f"Batch {b.code}"
+
+    def group_sessions(self) -> dict[GroupKey, list[SessionReq]]:
+        """Sessions per student group; a merged or whole-batch class appears in each group."""
+        out: dict[GroupKey, list[SessionReq]] = defaultdict(list)
+        for s in self.sessions:
+            for gk in s.groups:
+                out[gk].append(s)
+        return out
 
     def compatible_rooms(self, s: SessionReq) -> list[RoomInfo]:
-        size = self.batches[s.batch_id].size
+        size = s.size
         out = []
         for r in self.rooms.values():
             if r.capacity < size:

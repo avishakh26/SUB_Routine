@@ -91,7 +91,7 @@ def me(user: m.User = Depends(get_current_user)):
 
 
 # ============================================================================ generic CRUD
-def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None, on_change=None):
+def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None, on_change=None, on_delete=None):
     r = APIRouter(prefix=f"/{path}", tags=[path])
 
     @r.get("", response_model=list[Out])
@@ -136,6 +136,9 @@ def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None
         if not obj:
             raise HTTPException(404, "Not found")
         db.delete(obj)
+        db.flush()
+        if on_delete:
+            on_delete(db, obj)
         db.commit()
         return Response(status_code=204)
 
@@ -149,17 +152,76 @@ def _session_changed(db: Session, sess: m.AcademicSession) -> None:
     rebuild_time_slots(db, sess)
 
 
+def _sync_batch_size(db: Session, batch_id: int) -> None:
+    """A batch with sections has exactly as many students as its sections together."""
+    batch = db.get(m.Batch, batch_id)
+    if not batch:
+        return
+    total = db.scalar(select(func.coalesce(func.sum(m.Section.student_count), 0)).where(m.Section.batch_id == batch_id))
+    if total:
+        batch.student_count = int(total)
+
+
+def _batch_changed(db: Session, batch: m.Batch) -> None:
+    _sync_batch_size(db, batch.id)
+
+
+def _section_changed(db: Session, sec: m.Section) -> None:
+    _sync_batch_size(db, sec.batch_id)
+    # a section moved to another batch must leave the old batch's assignments
+    for ca in db.scalars(select(m.CourseAssignment).where(m.CourseAssignment.batch_id != sec.batch_id)):
+        if ca.section_ids and sec.id in ca.section_ids:
+            raise HTTPException(409, "This section is used by course assignments of its old batch; change those first.")
+
+
+def _section_deleted(db: Session, sec: m.Section) -> None:
+    used = [
+        ca for ca in db.scalars(select(m.CourseAssignment).where(m.CourseAssignment.batch_id == sec.batch_id))
+        if ca.section_ids and sec.id in ca.section_ids
+    ]
+    if used:
+        codes = ", ".join(sorted({ca.course.code for ca in used}))
+        raise HTTPException(409, f"Section {sec.name} is used by course assignments ({codes}). Remove it from them first.")
+    _sync_batch_size(db, sec.batch_id)
+
+
+def _assignment_changed(db: Session, ca: m.CourseAssignment) -> None:
+    secs = {s.id: s for s in db.scalars(select(m.Section).where(m.Section.batch_id == ca.batch_id))}
+    chosen = set(ca.section_ids or [])
+    unknown = chosen - set(secs)
+    if unknown:
+        raise HTTPException(422, "Sections must belong to the selected batch.")
+    if chosen and chosen == set(secs) and len(secs) > 1:
+        ca.section_ids = None  # every section merged = the whole batch
+        chosen = set()
+    # each section may take a course only once
+    mine = chosen or set(secs) or {0}
+    for other in db.scalars(
+        select(m.CourseAssignment).where(
+            m.CourseAssignment.batch_id == ca.batch_id,
+            m.CourseAssignment.course_id == ca.course_id,
+            m.CourseAssignment.id != ca.id,
+        )
+    ):
+        theirs = set(other.section_ids or []) or set(secs) or {0}
+        both = mine & theirs
+        if both:
+            names = ", ".join(sorted(secs[i].name for i in both if i in secs)) or "the whole batch"
+            raise HTTPException(409, f"{ca.course.code} is already assigned to batch {ca.batch.code} for {names}.")
+
+
 crud("departments", m.Department, sc.DepartmentIn, sc.DepartmentOut, write_role="admin", order=m.Department.code)
 crud("academic-sessions", m.AcademicSession, sc.AcademicSessionIn, sc.AcademicSessionOut, write_role="admin", on_change=_session_changed)
 crud("semesters", m.Semester, sc.SemesterIn, sc.SemesterOut)
 crud("room-types", m.RoomType, sc.RoomTypeIn, sc.RoomTypeOut, order=m.RoomType.name)
 crud("rooms", m.Room, sc.RoomIn, sc.RoomOut, order=m.Room.number)
 crud("room-availability", m.RoomAvailability, sc.RoomAvailabilityIn, sc.RoomAvailabilityOut)
-crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code)
+crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code, on_change=_batch_changed)
+crud("sections", m.Section, sc.SectionIn, sc.SectionOut, order=m.Section.name, on_change=_section_changed, on_delete=_section_deleted)
 crud("faculty", m.Faculty, sc.FacultyIn, sc.FacultyOut, order=m.Faculty.name)
 crud("faculty-availability", m.FacultyAvailability, sc.FacultyAvailabilityIn, sc.FacultyAvailabilityOut)
 crud("courses", m.Course, sc.CourseIn, sc.CourseOut, order=m.Course.code)
-crud("course-assignments", m.CourseAssignment, sc.CourseAssignmentIn, sc.CourseAssignmentOut)
+crud("course-assignments", m.CourseAssignment, sc.CourseAssignmentIn, sc.CourseAssignmentOut, on_change=_assignment_changed)
 crud("constraints", m.SchedulingConstraint, sc.ConstraintIn, sc.ConstraintOut)
 
 
@@ -229,11 +291,12 @@ def strategies(_u=Depends(get_current_user)):
 @api.get("/routines")
 def list_routines(db: Session = Depends(get_db), _u=Depends(get_current_user)):
     out = []
+    codes = {b.id: b.code for b in db.scalars(select(m.Batch))}
     for r in db.scalars(select(m.GeneratedRoutine).order_by(m.GeneratedRoutine.id.desc())):
         if not r.versions:
             continue
         v = rs.latest_version(r)
-        out.append({**rs._summary(r, v), "status": r.status, "run_key": r.run_key, "created_at": r.created_at.isoformat(), "versions": len(r.versions), "batch_ids": r.batch_ids})
+        out.append({**rs._summary(r, v), "status": r.status, "run_key": r.run_key, "created_at": r.created_at.isoformat(), "versions": len(r.versions), "batch_ids": r.batch_ids, "batch_codes": sorted(codes[i] for i in r.batch_ids or [] if i in codes)})
     return out
 
 

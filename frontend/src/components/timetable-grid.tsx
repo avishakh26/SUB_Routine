@@ -15,7 +15,12 @@ export type GridRow = {
   roomId?: number;
 };
 
-export type ShowFields = { batch?: boolean; faculty?: boolean; room?: boolean };
+export type ShowFields = { batch?: boolean; faculty?: boolean; room?: boolean; merged?: boolean };
+
+/** "Batch 87", "Batch 87 · Sec A", "Batch 87 · Sec A+B" */
+export function whoLabel(c: { batch_code: string; section_label?: string }) {
+  return c.section_label ? `Batch ${c.batch_code} · Sec ${c.section_label}` : `Batch ${c.batch_code}`;
+}
 
 function lanes(classes: ClassItem[]): Map<number, number> {
   const sorted = [...classes].sort((a, b) => a.start_slot - b.start_slot || b.num_slots - a.num_slots);
@@ -158,7 +163,7 @@ export function TimetableGrid({
                       editable && "cursor-grab active:cursor-grabbing",
                       dragging === c.id && "opacity-40",
                     )}
-                    title={`${c.course_code} ${c.course_name}\n${c.day_name} ${c.start_time}–${c.end_time}\n${c.faculty_name}\nRoom ${c.room_number} (${c.room_type})\nBatch ${c.batch_code}${bad ? `\n⚠ ${c.conflicts.join(", ")}` : ""}`}
+                    title={`${c.course_code} ${c.course_name}\n${c.day_name} ${c.start_time}–${c.end_time}\n${c.faculty_name}\nRoom ${c.room_number} (${c.room_type})\n${whoLabel(c)} (${c.student_count} students)${c.is_merged ? " · merged" : ""}${bad ?`\n⚠ ${c.conflicts.join(", ")}` : ""}`}
                   >
                     <span className="flex items-center gap-1 font-semibold">
                       {lab ? <FlaskConical className="size-3 shrink-0" /> : <BookOpen className="size-3 shrink-0" />}
@@ -167,7 +172,12 @@ export function TimetableGrid({
                       {bad && <AlertTriangle className="ml-auto size-3 shrink-0 text-red-600" />}
                     </span>
                     <span className="truncate">{c.course_name}</span>
-                    {show.batch && <span className="truncate font-medium">Batch {c.batch_code}</span>}
+                    {show.batch && <span className="truncate font-medium">{whoLabel(c)}</span>}
+                    {show.merged && c.is_merged && (
+                      <span className="w-fit max-w-full truncate rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-900">
+                        {c.section_label ? `Merged: Sec ${c.section_label}` : "All sections together"}
+                      </span>
+                    )}
                     {show.faculty && <span className="truncate opacity-80">{c.faculty_name}</span>}
                     {show.room && (
                       <span className="truncate opacity-80">

@@ -1,7 +1,7 @@
 """Normalized relational schema for the routine generator.
 
 Organization & auth : users, departments, academic_sessions, semesters
-Academic entities   : batches, faculty, courses, course_assignments
+Academic entities   : batches, sections, faculty, courses, course_assignments
 Facilities & time   : room_types, rooms (classrooms + laboratories, strictly typed),
                       time_slots, faculty_availability, room_availability
 Scheduling          : scheduling_constraints, generated_routines, routine_versions,
@@ -89,6 +89,21 @@ class Batch(Base):
     notes: Mapped[str | None] = mapped_column(Text)
     department: Mapped[Department] = relationship()
     semester: Mapped[Semester | None] = relationship()
+    sections: Mapped[list["Section"]] = relationship(
+        back_populates="batch", cascade="all, delete-orphan", order_by="Section.name"
+    )
+
+
+class Section(Base):
+    """A section of a batch (A, B, ...). When a batch has sections, its student count is their sum."""
+
+    __tablename__ = "sections"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("batches.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(20))
+    student_count: Mapped[int] = mapped_column(Integer)
+    batch: Mapped[Batch] = relationship(back_populates="sections")
+    __table_args__ = (UniqueConstraint("batch_id", "name"),)
 
 
 class Faculty(Base):
@@ -145,10 +160,12 @@ class CourseAssignment(Base):
     preferred_days: Mapped[list | None] = mapped_column(JSON)
     preferred_start: Mapped[str | None] = mapped_column(String(5))
     preferred_end: Mapped[str | None] = mapped_column(String(5))
+    # Which sections attend: None = the whole batch together (every section merged);
+    # [id] = one section; [id, id] = those sections merged into one class.
+    section_ids: Mapped[list | None] = mapped_column(JSON)
     course: Mapped[Course] = relationship()
     batch: Mapped[Batch] = relationship()
     faculty: Mapped[Faculty] = relationship()
-    __table_args__ = (UniqueConstraint("course_id", "batch_id"),)
 
 
 # --------------------------------------------------------------------------- facilities & time

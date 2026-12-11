@@ -41,6 +41,11 @@ def enriched_classes(db: Session, version: m.RoutineVersion) -> list[dict]:
         course = ca.course
         b, f, r = batches.get(c.batch_id), fac.get(c.faculty_id), rooms.get(c.room_id)
         key = f"{c.course_assignment_id}:{c.session_index}"
+        secs = {x.id: x for x in b.sections} if b else {}
+        chosen = [i for i in (ca.section_ids or []) if i in secs]
+        attending = chosen or sorted(secs, key=lambda i: secs[i].name)  # [] = batch has no sections
+        merged_all = len(secs) > 1 and len(attending) == len(secs)
+        section_label = "" if not chosen or merged_all else "+".join(sorted(secs[i].name for i in chosen))
         out.append(
             {
                 "id": c.id,
@@ -60,6 +65,10 @@ def enriched_classes(db: Session, version: m.RoutineVersion) -> list[dict]:
                 "batch_code": b.code if b else "?",
                 "semester": b.semester.name if b and b.semester else "",
                 "department": b.department.code if b and b.department else "",
+                "section_ids": attending,
+                "section_label": section_label,
+                "is_merged": len(attending) > 1,
+                "student_count": sum(secs[i].student_count for i in attending) if attending else (b.student_count if b else 0),
                 "faculty_id": c.faculty_id,
                 "faculty_name": f.name if f else "?",
                 "faculty_code": f.code if f else "?",
@@ -92,7 +101,15 @@ def routine_detail(db: Session, routine: m.GeneratedRoutine, version: m.RoutineV
     published = db.scalar(
         select(m.PublishedRoutine).where(m.PublishedRoutine.version_id == version.id, m.PublishedRoutine.is_active.is_(True))
     )
-    batches = list(db.scalars(select(m.Batch).where(m.Batch.id.in_(routine.batch_ids or []))))
+    batches = list(db.scalars(select(m.Batch).where(m.Batch.id.in_(routine.batch_ids or [])).order_by(m.Batch.code)))
+    # batches that have course assignments but are not part of this routine
+    missing = list(
+        db.scalars(
+            select(m.Batch)
+            .where(m.Batch.id.not_in(routine.batch_ids or []), m.Batch.id.in_(select(m.CourseAssignment.batch_id)))
+            .order_by(m.Batch.code)
+        )
+    )
     return {
         "routine": {
             "id": routine.id,
@@ -103,6 +120,16 @@ def routine_detail(db: Session, routine: m.GeneratedRoutine, version: m.RoutineV
             "run_key": routine.run_key,
             "batch_ids": routine.batch_ids,
             "batch_codes": sorted(b.code for b in batches),
+            "batches": [
+                {
+                    "id": b.id,
+                    "code": b.code,
+                    "student_count": b.student_count,
+                    "sections": [{"id": x.id, "name": x.name, "student_count": x.student_count} for x in b.sections],
+                }
+                for b in batches
+            ],
+            "missing_batches": [{"id": b.id, "code": b.code} for b in missing],
             "created_at": routine.created_at.isoformat() if routine.created_at else None,
             "academic_session": sess.name if sess else "",
         },
@@ -112,3 +139,39 @@ def routine_detail(db: Session, routine: m.GeneratedRoutine, version: m.RoutineV
         "grid": grid_info(build_grid(sess)),
         "classes": enriched_classes(db, version),
     }
+
+
+def assignment_section_label(ca: m.CourseAssignment) -> str:
+    """'' = whole batch, 'A' = one section, 'A+B' = merged sections (same rule as the scheduler)."""
+    secs = {x.id: x.name for x in ca.batch.sections}
+    chosen = [i for i in (ca.section_ids or []) if i in secs]
+    if not chosen or (len(secs) > 1 and len(chosen) == len(secs)):
+        return ""
+    return "+".join(sorted(secs[i] for i in chosen))
+
+
+def student_groups(detail: dict) -> list[dict]:
+    """One timetable per student group: each section of a sectioned batch, else the whole batch.
+
+    A merged or whole-batch class appears in the timetable of every section that attends it."""
+    out = []
+    classes = detail["classes"]
+    for b in detail["routine"].get("batches", []):
+        mine = [c for c in classes if c["batch_id"] == b["id"]]
+        c0 = mine[0] if mine else {"department": "", "semester": ""}
+        sub = " · ".join(x for x in (c0["department"], c0["semester"]) if x)
+        if not b["sections"]:
+            out.append({"batch_id": b["id"], "section_id": None, "short": b["code"], "title": f"Batch {b['code']}", "subtitle": f"{sub} · {b['student_count']} students".lstrip(" ·"), "classes": mine})
+            continue
+        for sec in b["sections"]:
+            out.append(
+                {
+                    "batch_id": b["id"],
+                    "section_id": sec["id"],
+                    "short": f"{b['code']} {sec['name']}",
+                    "title": f"Batch {b['code']} – Section {sec['name']}",
+                    "subtitle": f"{sub} · {sec['student_count']} students".lstrip(" ·"),
+                    "classes": [c for c in mine if sec["id"] in c["section_ids"]],
+                }
+            )
+    return out

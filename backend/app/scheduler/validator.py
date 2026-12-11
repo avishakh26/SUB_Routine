@@ -63,8 +63,7 @@ def ckey(key: tuple[int, int]) -> str:
 
 def _label(problem: Problem, p: Placement) -> str:
     s = problem.session(p.key)
-    b = problem.batches[s.batch_id].code
-    return f"{s.course_code} ({b})"
+    return f"{s.course_code} ({problem.who(s)})"
 
 
 def _when(problem: Problem, day: int, start: int, end: int) -> str:
@@ -118,9 +117,9 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
                 ),
                 ("RT", p.key, p.room_id),
             )
-        if room.capacity < b.size:
+        if room.capacity < s.size:
             add(
-                Conflict("ROOM_CAPACITY", f"Batch {b.code} has {b.size} students but room {room.number} seats {room.capacity}.", **base),
+                Conflict("ROOM_CAPACITY", f"{'Batch ' + problem.who(s)} has {s.size} students but room {room.number} seats {room.capacity}.", **base),
                 ("RC", p.key, p.room_id),
             )
         # relaxable groups
@@ -149,7 +148,8 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
         for k in p.slots:
             occ_fac[(s.faculty_id, p.day, k)].append(p)
             occ_room[(p.room_id, p.day, k)].append(p)
-            occ_batch[(s.batch_id, p.day, k)].append(p)
+            for gk in s.groups:  # sections attending this class
+                occ_batch[(gk, p.day, k)].append(p)
 
     def overlaps(occ, ctype, who):
         for (eid, day, k), ps in sorted(occ.items(), key=lambda kv: kv[0]):
@@ -182,12 +182,12 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
 
     overlaps(occ_fac, "FACULTY_DOUBLE_BOOKING", lambda i: problem.faculty[i].name)
     overlaps(occ_room, "ROOM_DOUBLE_BOOKING", lambda i: f"Room {problem.rooms[i].number}" if i in problem.rooms else f"Room #{i}")
-    overlaps(occ_batch, "BATCH_OVERLAP", lambda i: f"Batch {problem.batches[i].code}")
+    overlaps(occ_batch, "BATCH_OVERLAP", problem.group_label)
 
     # ------------------------------------------------------------ session integrity
     for s in problem.sessions:
         frags = sorted(group_by_key.get(s.key, []), key=lambda p: (p.day, p.start))
-        lbl = f"{s.course_code} ({problem.batches[s.batch_id].code})"
+        lbl = f"{s.course_code} ({problem.who(s)})"
         base = dict(classes=[ckey(s.key)], batch_ids=[s.batch_id], faculty_ids=[s.faculty_id])
         if not frags:
             add(Conflict("UNSCHEDULED", f"Meeting {s.index + 1} of {lbl} is not scheduled.", **base), ("UN", s.key))
@@ -219,7 +219,7 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
             add(
                 Conflict(
                     "WEEKLY_HOURS_MISMATCH",
-                    f"{ca.course_code} ({problem.batches[ca.batch_id].code}) has {hrs(got):g}h scheduled per week; requires {hrs(need):g}h.",
+                    f"{ca.course_code} ({problem.who_ca(ca.ca_id)}) has {hrs(got):g}h scheduled per week; requires {hrs(need):g}h.",
                     classes=[ckey((ca.ca_id, i)) for i in range(ca.sessions)],
                     batch_ids=[ca.batch_id],
                     faculty_ids=[ca.faculty_id],
@@ -230,13 +230,14 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
     # ------------------------------------------------------------ daily/weekly caps & distinct days
     fac_day: dict[tuple[int, int], int] = defaultdict(int)
     fac_week: dict[int, int] = defaultdict(int)
-    batch_day: dict[tuple[int, int], int] = defaultdict(int)
+    batch_day: dict[tuple, int] = defaultdict(int)  # ((batch, section), day) -> slots
     ca_day: dict[tuple[int, int], set] = defaultdict(set)
     for p in known:
         s = problem.session(p.key)
         fac_day[(s.faculty_id, p.day)] += p.length
         fac_week[s.faculty_id] += p.length
-        batch_day[(s.batch_id, p.day)] += p.length
+        for gk in s.groups:
+            batch_day[(gk, p.day)] += p.length
         ca_day[(p.ca_id, p.day)].add(p.index)
     hrs = lambda x: x * g.slot_minutes / 60  # noqa: E731
     for grp in problem.groups:
@@ -250,12 +251,13 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
                     )
         if grp.batch_daily_cap:
             bid, cap = grp.batch_daily_cap
-            for d in g.working_days:
-                if batch_day.get((bid, d), 0) > cap:
-                    add(
-                        Conflict(grp.kind, f"Batch {problem.batches[bid].code} has {hrs(batch_day[(bid, d)]):g}h on {DAY_NAMES[d]} (cap {hrs(cap):g}h).", day=d, batch_ids=[bid]),
-                        (grp.key, d),
-                    )
+            for gk in sorted({k[0] for k in batch_day if k[0][0] == bid}):
+                for d in g.working_days:
+                    if batch_day.get((gk, d), 0) > cap:
+                        add(
+                            Conflict(grp.kind, f"{problem.group_label(gk)} has {hrs(batch_day[(gk, d)]):g}h on {DAY_NAMES[d]} (cap {hrs(cap):g}h).", day=d, batch_ids=[bid]),
+                            (grp.key, gk, d),
+                        )
         if grp.distinct_days_ca is not None:
             ca = problem.assignments[grp.distinct_days_ca]
             for d in g.working_days:
@@ -264,7 +266,7 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
                     add(
                         Conflict(
                             grp.kind,
-                            f"{ca.course_code} ({problem.batches[ca.batch_id].code}) meets {len(idx)} times on {DAY_NAMES[d]}.",
+                            f"{ca.course_code} ({problem.who_ca(ca.ca_id)}) meets {len(idx)} times on {DAY_NAMES[d]}.",
                             day=d,
                             classes=[ckey((ca.ca_id, i)) for i in sorted(idx)],
                             batch_ids=[ca.batch_id],

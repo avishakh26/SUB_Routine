@@ -34,7 +34,8 @@ def compute_metrics(problem: Problem, placements: list[Placement], conflicts: li
         if p.key not in problem._by_key:
             continue
         s = problem.session(p.key)
-        by_batch_day[(s.batch_id, p.day)].append(p)
+        for gk in s.groups:  # idle time is per student group (section)
+            by_batch_day[(gk, p.day)].append(p)
         by_fac_day[(s.faculty_id, p.day)].append(p)
         fac_week[s.faculty_id] += p.length
         room_used[p.room_id] += p.length
@@ -47,7 +48,8 @@ def compute_metrics(problem: Problem, placements: list[Placement], conflicts: li
                 if (not days or p.day in days) and (not slots or all(t in slots for t in p.slots)):
                     pref_ok += 1
 
-    batch_idle = {bid: 0 for bid in problem.batches}
+    all_groups = [gk for b in problem.batches.values() for gk in b.groups(None)]
+    batch_idle = {gk: 0 for gk in all_groups}
     for (bid, _d), items in by_batch_day.items():
         batch_idle[bid] += _idle(problem, items)
     fac_idle = 0
@@ -62,15 +64,15 @@ def compute_metrics(problem: Problem, placements: list[Placement], conflicts: li
 
     fac_loads = [h(v) for v in fac_week.values()]
     batch_daily_load = defaultdict(list)
-    for bid in problem.batches:
+    for gk in all_groups:
         for d in g.working_days:
-            batch_daily_load[bid].append(sum(p.length for p in by_batch_day.get((bid, d), [])))
+            batch_daily_load[gk].append(sum(p.length for p in by_batch_day.get((gk, d), [])))
     balance = [pstdev([h(x) for x in v]) for v in batch_daily_load.values() if v]
 
     unscheduled_keys = {c.classes[0] for c in conflicts if getattr(c, "type", None) == "UNSCHEDULED"}
-    unscheduled = sorted({f"{problem.assignments[int(k.split(':')[0])].course_code} ({problem.batches[problem.assignments[int(k.split(':')[0])].batch_id].code})" for k in unscheduled_keys})
+    unscheduled = sorted({f"{problem.assignments[int(k.split(':')[0])].course_code} ({problem.who_ca(int(k.split(':')[0]))})" for k in unscheduled_keys})
     hard = [c for c in conflicts if getattr(c, "severity", "hard") == "hard"]
-    nb = max(1, len(problem.batches))
+    nb = max(1, len(all_groups))
     return {
         "total_conflicts": len(hard),
         "conflict_types": _count(c.type for c in hard),
@@ -83,7 +85,7 @@ def compute_metrics(problem: Problem, placements: list[Placement], conflicts: li
         "rooms_total": len(problem.rooms),
         "room_hours": {problem.rooms[r].number: h(v) for r, v in sorted(room_used.items()) if r in problem.rooms},
         "avg_student_idle_hours_per_week": round(sum(h(v) for v in batch_idle.values()) / nb, 2),
-        "student_idle_by_batch": {problem.batches[b].code: h(v) for b, v in batch_idle.items()},
+        "student_idle_by_batch": {_group_code(problem, gk): h(v) for gk, v in batch_idle.items()},
         "faculty_idle_hours_total": h(fac_idle),
         "faculty_workload": {problem.faculty[f].name: h(v) for f, v in sorted(fac_week.items(), key=lambda kv: problem.faculty[kv[0]].name)},
         "faculty_workload_stdev": round(pstdev(fac_loads), 2) if len(fac_loads) > 1 else 0.0,
@@ -99,3 +101,8 @@ def _count(items) -> dict:
     for i in items:
         out[i] += 1
     return dict(out)
+
+
+def _group_code(problem: Problem, gk: tuple[int, int]) -> str:
+    b = problem.batches[gk[0]]
+    return f"{b.code} {b.sections[gk[1]].name}" if gk[1] else b.code

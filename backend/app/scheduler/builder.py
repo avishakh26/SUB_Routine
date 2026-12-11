@@ -11,6 +11,7 @@ from .problem import (
     DAY_NAMES,
     AssignmentInfo,
     BatchInfo,
+    SectionInfo,
     FacultyInfo,
     Grid,
     Group,
@@ -102,6 +103,7 @@ def build_problem(
             size=b.student_count,
             department=b.department.code if b.department else "",
             semester=b.semester.name if b.semester else "",
+            sections={x.id: SectionInfo(id=x.id, name=x.name, size=x.student_count) for x in b.sections},
         )
         for b in db.scalars(q)
     }
@@ -178,6 +180,7 @@ def build_problem(
                     allow_split=c.allow_split,
                     pref_days=ca.preferred_days,
                     pref_slots=pref_slots,
+                    section_ids=ca.section_ids or None,
                 )
             )
 

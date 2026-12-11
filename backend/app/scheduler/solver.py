@@ -125,7 +125,7 @@ class ModelBuilder:
         cost_terms: list = []
 
         fac_iv: dict[int, list] = defaultdict(list)
-        batch_iv: dict[int, list] = defaultdict(list)
+        batch_iv: dict[tuple, list] = defaultdict(list)  # per student group (batch, section)
         room_iv: dict[int, list] = defaultdict(list)
 
         for s in p.sessions:
@@ -190,7 +190,8 @@ class ModelBuilder:
             else:
                 iv = m.new_optional_fixed_size_interval_var(stv, s.length, pres, f"iv{k}")
             fac_iv[s.faculty_id].append(iv)
-            batch_iv[s.batch_id].append(iv)
+            for gk in s.groups:  # each student group (section) attending this class
+                batch_iv[gk].append(iv)
 
             ys = {r.id: m.new_bool_var(f"y{k}r{r.id}") for r in rooms}
             self.y[k] = ys
@@ -252,7 +253,7 @@ class ModelBuilder:
             return sum(s.length * v for s in sessions if s.key in self.day_expr for v in self.day_expr[s.key].get(d, []))
 
         by_fac = p.faculty_sessions()
-        by_batch = p.batch_sessions()
+        by_batch = p.group_sessions()
         for grp in groups:
             lt = self.lit(grp)
             if grp.daily_cap:
@@ -263,10 +264,11 @@ class ModelBuilder:
                         c.only_enforce_if(lt)
             if grp.batch_daily_cap:
                 bid, cap = grp.batch_daily_cap
-                for d in g.working_days:
-                    c = m.add(load(by_batch.get(bid, []), d) <= cap)
-                    if lt is not None:
-                        c.only_enforce_if(lt)
+                for gk in [x for x in by_batch if x[0] == bid]:
+                    for d in g.working_days:
+                        c = m.add(load(by_batch[gk], d) <= cap)
+                        if lt is not None:
+                            c.only_enforce_if(lt)
             if grp.distinct_days_ca is not None:
                 keys = [s.key for s in p.sessions if s.ca_id == grp.distinct_days_ca and s.key in self.day_expr]
                 for d in g.working_days:
@@ -287,9 +289,10 @@ class ModelBuilder:
 
         # ---- soft objective: balance, gaps, overload, faculty balance, rooms
         W = self.w
-        for bid, sess in by_batch.items():
+        for gk, sess in by_batch.items():
             if not any(s.key in self.day_expr for s in sess):
                 continue
+            bid = f"{gk[0]}_{gk[1]}"
             mx = m.new_int_var(0, S, f"bmax{bid}")
             mn = m.new_int_var(0, S, f"bmin{bid}")
             thresh = min(S, 2 * g.max_continuous_slots - 2)  # e.g. 5h of a 6h window
@@ -320,7 +323,7 @@ class ModelBuilder:
             used: dict[int, cp_model.IntVar] = {}
             for k, ys in self.y.items():
                 s = p.session(k)
-                size = p.batches[s.batch_id].size
+                size = s.size
                 for rid, yv in ys.items():
                     if rid not in used:
                         used[rid] = m.new_bool_var(f"used{rid}")

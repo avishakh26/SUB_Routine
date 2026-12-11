@@ -8,7 +8,7 @@ const geistSans = Geist({ variable: "--font-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Routine Committee · AI Academic Routine Generator",
+  title: "Routine Committee · Stamford University Bangladesh",
   description: "Conflict-free, optimized university timetables with a deterministic CP-SAT engine and an AI assistant.",
 };
 

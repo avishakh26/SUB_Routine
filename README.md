@@ -106,9 +106,21 @@ These are development credentials. Change them and `JWT_SECRET` before any real 
 
 ### Seed data
 
-Fall 2026, Sunday to Thursday, 08:30 to 17:00 in 30-minute slots, lunch and prayer break 13:00 to 14:00. 11 rooms and labs
+Demo university name: Stamford University Bangladesh (`UNIVERSITY_NAME`). Fall 2026, Sunday to Thursday, 08:30 to 17:00 in 30-minute slots, lunch and prayer break 13:00 to 14:00. 11 rooms and labs
 (Room 403 under maintenance Wednesday morning), 11 faculty with availability windows, batches 881 to 884, 21 course
 assignments (Batch 882 takes CSE 401 to 405).
+
+## Sections and merged classes
+
+A batch can be split into sections (A, B, …) under **Batches → Sections**, each with its own student count; the
+batch's total then follows its sections. Under **Course Assignments**, the Sections field decides who attends:
+
+- **none picked**: the whole batch together (every section merged into one class);
+- **one section**: that section only, so sections can take the same course with different teachers at the same time;
+- **several sections**: those sections merged into one class, in one room big enough for all of them.
+
+The scheduler never gives a section two classes at once, sizes rooms by the real headcount, and the batch view,
+PDF and Excel exports show one timetable per section (merged classes appear in each section's timetable).
 
 ## How scheduling works
 
@@ -154,11 +166,11 @@ Frontend type check, lint and production build:
 cd frontend; npx tsc --noEmit; npx eslint src; npm run build
 ```
 
-34 backend tests. 20 cover the 15 required cases (faculty, room and batch double-booking; lab in a classroom; capacity;
+40 backend tests. 20 cover the 15 required cases (faculty, room and batch double-booking; lab in a classroom; capacity;
 availability; weekly hours; split labs; shared faculty; strategy comparison; impossible-request diagnostics; manual move
 conflicts and suggestions; partial and full regeneration; adding a batch; export/import round trip) plus the parser, the
-assistant, publish validation, RBAC, and maintenance and breaks. The other 14 add and edit every resource through the
-API and check that reversed time ranges are rejected.
+assistant, publish validation, RBAC, and maintenance and breaks. 14 add and edit every resource through the API and
+check that reversed time ranges are rejected; 6 cover sections, merged classes, exports and the database upgrade.
 
 ## Code layout
 

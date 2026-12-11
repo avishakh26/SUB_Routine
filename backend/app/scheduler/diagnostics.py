@@ -36,8 +36,8 @@ def static_checks(problem: Problem) -> list[dict]:
             issues.append(
                 dict(
                     code="ROOM_TYPE_SHORTAGE",
-                    bottleneck=f"No room of type '{need}' exists for {s.course_code} ({b.code}).",
-                    fixes=[f"Add a '{need}' room with at least {b.size} seats.", f"Change the required room type of {s.course_code}."],
+                    bottleneck=f"No room of type '{need}' exists for {s.course_code} ({problem.who(s)}).",
+                    fixes=[f"Add a '{need}' room with at least {s.size} seats.", f"Change the required room type of {s.course_code}."],
                 )
             )
         else:
@@ -45,10 +45,12 @@ def static_checks(problem: Problem) -> list[dict]:
             issues.append(
                 dict(
                     code="ROOM_CAPACITY_SHORTAGE",
-                    bottleneck=f"Batch {b.code} has {b.size} students but the largest '{need}' room seats only {biggest} ({s.course_code}).",
+                    bottleneck=f"Batch {problem.who(s)} has {s.size} students but the largest '{need}' room seats only {biggest} ({s.course_code}).",
                     fixes=[
-                        f"Add or reassign a '{need}' room with ≥ {b.size} seats.",
-                        f"Split batch {b.code} into two sections of ≤ {biggest} students for {s.course_code}.",
+                        f"Add or reassign a '{need}' room with ≥ {s.size} seats.",
+                        f"Teach {s.course_code} to batch {b.code} by section (sections of ≤ {biggest} students) instead of merged."
+                        if b.sections
+                        else f"Split batch {b.code} into sections of ≤ {biggest} students and assign {s.course_code} per section.",
                     ],
                 )
             )
@@ -80,7 +82,7 @@ def static_checks(problem: Problem) -> list[dict]:
         f = problem.faculty[fid]
         need = sum(s.length for s in sess)
         if need > f.max_week_slots:
-            courses = sorted({s.course_code + "/" + problem.batches[s.batch_id].code for s in sess})
+            courses = sorted({s.course_code + "/" + problem.who(s) for s in sess})
             issues.append(
                 dict(
                     code="FACULTY_OVERLOAD",
@@ -110,8 +112,8 @@ def static_checks(problem: Problem) -> list[dict]:
             )
 
     # 4. batch load vs available time
-    for bid, sess in problem.batch_sessions().items():
-        b = problem.batches[bid]
+    for gk, sess in problem.group_sessions().items():
+        b = problem.batches[gk[0]]
         need = sum(s.length for s in sess)
         avail = set()
         for s in sess:
@@ -120,7 +122,7 @@ def static_checks(problem: Problem) -> list[dict]:
             issues.append(
                 dict(
                     code="BATCH_TIME_SHORTAGE",
-                    bottleneck=f"Batch {b.code} needs {_h(problem, need)}/week of classes but only {_h(problem, len(avail))} of allowed time remains.",
+                    bottleneck=f"{problem.group_label(gk)} needs {_h(problem, need)}/week of classes but only {_h(problem, len(avail))} of allowed time remains.",
                     fixes=[f"Relax time restrictions on batch {b.code}.", "Extend university hours or add a working day."],
                 )
             )
