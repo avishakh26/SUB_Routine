@@ -151,7 +151,63 @@ class SectionOut(SectionIn, ORM):
     id: int
 
 
-class FacultyIn(BaseModel):
+def _is_day(v) -> bool:
+    return type(v) is int and 0 <= v <= 6
+
+
+def _is_time(v) -> bool:
+    return isinstance(v, str) and re.match(HHMM, v) is not None
+
+
+def preferences_error(pref: dict) -> Optional[str]:
+    """Why faculty preferences cannot be used by the solver, or None if they can."""
+    days = pref.get("days")
+    if days is not None and not (isinstance(days, list) and all(_is_day(d) for d in days)):
+        return "preferences.days must be a list of day numbers 0 (Monday) to 6 (Sunday)"
+    for key in ("start", "end"):
+        if pref.get(key) not in (None, "") and not _is_time(pref[key]):
+            return f"preferences.{key} must be HH:MM (24h)"
+    return None
+
+
+def constraint_error(ctype: str, p: dict) -> Optional[str]:
+    """Why a committee rule's parameters cannot be enforced, or None if they can."""
+    ids = {
+        "faculty_unavailable": "faculty_id",
+        "batch_no_class_after": "batch_id",
+        "batch_no_class_before": "batch_id",
+        "batch_day_off": "batch_id",
+        "max_daily_hours_batch": "batch_id",
+        "pin_course_day": "course_assignment_id",
+        "avoid_course_day": "course_assignment_id",
+        "room_unavailable": "room_id",
+    }
+    if ctype in ids and type(p.get(ids[ctype])) is not int:
+        return f"{ids[ctype]} (a number) is required"
+    if ctype in ("batch_day_off", "pin_course_day", "avoid_course_day") and p.get("day") is None:
+        return "day is required"
+    if p.get("day") is not None and not _is_day(p["day"]):
+        return "day must be 0 (Monday) to 6 (Sunday)"
+    days = p.get("days")
+    if days is not None and not (isinstance(days, list) and all(_is_day(d) for d in days)):
+        return "days must be a list of day numbers 0 to 6"
+    required = {"batch_no_class_after": ("time",), "batch_no_class_before": ("time",), "extra_break": ("start", "end")}
+    for key in required.get(ctype, ()):
+        if not p.get(key):
+            return f"{key} is required"
+    for key in ("time", "start", "end"):
+        if p.get(key) not in (None, "") and not _is_time(p[key]):
+            return f"{key} must be HH:MM (24h)"
+    if p.get("start") and p.get("end") and p["end"] <= p["start"]:
+        return "end must be after start"
+    if ctype == "max_daily_hours_batch":
+        hours = p.get("hours")
+        if type(hours) not in (int, float) or not 0 < hours <= 24:
+            return "hours must be a number between 0 and 24"
+    return None
+
+
+class FacultyBase(BaseModel):
     code: str
     name: str
     department_id: Optional[int] = None
@@ -162,7 +218,17 @@ class FacultyIn(BaseModel):
     special_restrictions: Optional[str] = None
 
 
-class FacultyOut(FacultyIn, ORM):
+class FacultyIn(FacultyBase):
+    @field_validator("preferences")
+    @classmethod
+    def _preferences(cls, v: dict) -> dict:
+        error = preferences_error(v)
+        if error:
+            raise ValueError(error)
+        return v
+
+
+class FacultyOut(FacultyBase, ORM):
     id: int
 
 
@@ -225,7 +291,7 @@ class CourseAssignmentOut(CourseAssignmentIn, ORM):
     id: int
 
 
-class ConstraintIn(BaseModel):
+class ConstraintBase(BaseModel):
     academic_session_id: Optional[int] = None
     ctype: Literal[
         "faculty_unavailable",
@@ -246,7 +312,17 @@ class ConstraintIn(BaseModel):
     source: str = "manual"
 
 
-class ConstraintOut(ConstraintIn, ORM):
+class ConstraintIn(ConstraintBase):
+    @model_validator(mode="after")
+    def _params(self):
+        # a rule that is switched off is not enforced, so a broken one can still be disabled
+        error = constraint_error(self.ctype, self.params) if self.is_active else None
+        if error:
+            raise ValueError(error)
+        return self
+
+
+class ConstraintOut(ConstraintBase, ORM):
     id: int
 
 

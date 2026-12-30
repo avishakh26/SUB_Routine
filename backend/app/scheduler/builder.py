@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import models as m
+from ..schemas import constraint_error, preferences_error
 from .problem import (
     DAY_NAMES,
     AssignmentInfo,
@@ -20,6 +21,10 @@ from .problem import (
     SessionReq,
     to_min,
 )
+
+
+class InvalidRule(ValueError):
+    """A stored rule has parameters that cannot be enforced."""
 
 
 def build_grid(sess: m.AcademicSession, extra_breaks: list[dict] | None = None) -> Grid:
@@ -125,6 +130,8 @@ def build_problem(
         rows = avail_rows[f.id]
         allowed_rows = [r for r in rows if r.kind == "available"]
         pref = f.preferences or {}
+        if preferences_error(pref):  # soft preferences: ignore unusable ones saved before validation
+            pref = {}
         faculty[f.id] = FacultyInfo(
             id=f.id,
             code=f.code,
@@ -279,6 +286,9 @@ def build_groups(problem: Problem, constraints: list, room_avail: list | None = 
         p = c.params or {}
         ct = c.ctype
         desc = c.description or ct
+        error = constraint_error(ct, p)
+        if error:
+            raise InvalidRule(f'Rule #{c.id} "{desc}" is invalid: {error}. Fix or delete it under Rules & Constraints.')
         key = f"constraint:{c.id}"
         fix = f"Relax or remove the rule \"{desc}\"."
         if ct == "faculty_unavailable":

@@ -22,7 +22,7 @@ from . import schemas as sc
 from .auth import create_token, get_current_user, hash_password, require, verify_password
 from .config import get_settings
 from .db import get_db, init_db
-from .scheduler.builder import current_session
+from .scheduler.builder import InvalidRule, current_session
 from .scheduler.solver import STRATEGIES
 from .services import exporting as ex
 from .services import routines as rs
@@ -52,6 +52,11 @@ app.add_middleware(
 @app.exception_handler(rs.RoutineError)
 def routine_error(_req, exc: rs.RoutineError):
     return JSONResponse(status_code=exc.status, content={"detail": str(exc), **exc.payload})
+
+
+@app.exception_handler(InvalidRule)
+def invalid_rule(_req, exc: InvalidRule):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
 @app.exception_handler(IntegrityError)
@@ -91,7 +96,7 @@ def me(user: m.User = Depends(get_current_user)):
 
 
 # ============================================================================ generic CRUD
-def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None, on_change=None, on_delete=None):
+def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None, on_change=None, before_delete=None, on_delete=None):
     r = APIRouter(prefix=f"/{path}", tags=[path])
 
     @r.get("", response_model=list[Out])
@@ -135,6 +140,8 @@ def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None
         obj = db.get(model, item_id)
         if not obj:
             raise HTTPException(404, "Not found")
+        if before_delete:
+            before_delete(db, obj)
         db.delete(obj)
         db.flush()
         if on_delete:
@@ -150,6 +157,28 @@ def _session_changed(db: Session, sess: m.AcademicSession) -> None:
         db.query(m.AcademicSession).filter(m.AcademicSession.id != sess.id).update({"is_current": False})
     sess.breaks = [b if isinstance(b, dict) else b.model_dump() for b in sess.breaks or []]
     rebuild_time_slots(db, sess)
+
+
+def _keep_published(column):
+    """Deleting a course, batch or assignment cascades to its classes, so refuse while the published routine uses it."""
+
+    def check(db: Session, obj) -> None:
+        used = db.scalar(
+            select(m.ScheduledClass.id)
+            .join(m.CourseAssignment, m.ScheduledClass.course_assignment_id == m.CourseAssignment.id)
+            .join(m.PublishedRoutine, m.PublishedRoutine.version_id == m.ScheduledClass.version_id)
+            .where(m.PublishedRoutine.is_active.is_(True), column == obj.id)
+            .limit(1)
+        )
+        if used:
+            raise HTTPException(409, "This is used in the published routine. Publish a routine without it first.")
+
+    return check
+
+
+def _session_delete_check(db: Session, sess: m.AcademicSession) -> None:
+    if sess.is_current or db.scalar(select(func.count()).select_from(m.AcademicSession)) <= 1:
+        raise HTTPException(409, "The current academic session cannot be deleted. Make another session current first.")
 
 
 def _sync_batch_size(db: Session, batch_id: int) -> None:
@@ -211,17 +240,17 @@ def _assignment_changed(db: Session, ca: m.CourseAssignment) -> None:
 
 
 crud("departments", m.Department, sc.DepartmentIn, sc.DepartmentOut, write_role="admin", order=m.Department.code)
-crud("academic-sessions", m.AcademicSession, sc.AcademicSessionIn, sc.AcademicSessionOut, write_role="admin", on_change=_session_changed)
+crud("academic-sessions", m.AcademicSession, sc.AcademicSessionIn, sc.AcademicSessionOut, write_role="admin", on_change=_session_changed, before_delete=_session_delete_check)
 crud("semesters", m.Semester, sc.SemesterIn, sc.SemesterOut)
 crud("room-types", m.RoomType, sc.RoomTypeIn, sc.RoomTypeOut, order=m.RoomType.name)
 crud("rooms", m.Room, sc.RoomIn, sc.RoomOut, order=m.Room.number)
 crud("room-availability", m.RoomAvailability, sc.RoomAvailabilityIn, sc.RoomAvailabilityOut)
-crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code, on_change=_batch_changed)
+crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code, on_change=_batch_changed, before_delete=_keep_published(m.CourseAssignment.batch_id))
 crud("sections", m.Section, sc.SectionIn, sc.SectionOut, order=m.Section.name, on_change=_section_changed, on_delete=_section_deleted)
 crud("faculty", m.Faculty, sc.FacultyIn, sc.FacultyOut, order=m.Faculty.name)
 crud("faculty-availability", m.FacultyAvailability, sc.FacultyAvailabilityIn, sc.FacultyAvailabilityOut)
-crud("courses", m.Course, sc.CourseIn, sc.CourseOut, order=m.Course.code)
-crud("course-assignments", m.CourseAssignment, sc.CourseAssignmentIn, sc.CourseAssignmentOut, on_change=_assignment_changed)
+crud("courses", m.Course, sc.CourseIn, sc.CourseOut, order=m.Course.code, before_delete=_keep_published(m.CourseAssignment.course_id))
+crud("course-assignments", m.CourseAssignment, sc.CourseAssignmentIn, sc.CourseAssignmentOut, on_change=_assignment_changed, before_delete=_keep_published(m.CourseAssignment.id))
 crud("constraints", m.SchedulingConstraint, sc.ConstraintIn, sc.ConstraintOut)
 
 
@@ -242,10 +271,12 @@ def create_user(body: sc.UserIn, db: Session = Depends(get_db), _u=Depends(requi
 
 
 @api.put("/users/{uid}", response_model=sc.UserOut)
-def update_user(uid: int, body: sc.UserIn, db: Session = Depends(get_db), _u=Depends(require("admin"))):
+def update_user(uid: int, body: sc.UserIn, db: Session = Depends(get_db), me_=Depends(require("admin"))):
     u = db.get(m.User, uid)
     if not u:
         raise HTTPException(404, "Not found")
+    if u.id == me_.id and (not body.is_active or body.role != "admin"):
+        raise HTTPException(409, "You cannot deactivate your own account or remove your own admin role")
     for k, v in body.model_dump(exclude={"password"}).items():
         setattr(u, k, v)
     if body.password:
