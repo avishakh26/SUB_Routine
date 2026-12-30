@@ -340,7 +340,9 @@ def build_groups(problem: Problem, constraints: list, room_avail: list | None = 
         elif ct == "extra_break":
             days = p.get("days") or all_days
             cells = {(d, s) for d in days for s in grid.range_slots(p["start"], p["end"])}
-            groups.append(Group(key, "BREAK_VIOLATION", desc, fix, forbidden={s.key: cells for s in problem.sessions}))
+            bid = p.get("batch_id")  # a break for one batch; without it, for everyone
+            hit = problem.sessions if bid is None else by_batch.get(bid, [])
+            groups.append(Group(key, "BREAK_VIOLATION", desc, fix, forbidden={s.key: cells for s in hit}))
         elif ct == "room_unavailable":
             rid = p.get("room_id")
             if rid not in problem.rooms:

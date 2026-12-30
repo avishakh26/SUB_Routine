@@ -88,6 +88,8 @@ class Batch(Base):
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="RESTRICT"))
     semester_id: Mapped[int | None] = mapped_column(ForeignKey("semesters.id", ondelete="SET NULL"))
     student_count: Mapped[int] = mapped_column(Integer)
+    # the count typed in before sections took over, restored when the last section goes
+    unsectioned_count: Mapped[int | None] = mapped_column(Integer)
     # Optional time window restrictions handled through scheduling_constraints.
     notes: Mapped[str | None] = mapped_column(Text)
     department: Mapped[Department] = relationship()

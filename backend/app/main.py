@@ -4,11 +4,13 @@
 # annotations are real objects. As strings, `body` became a required query param
 # and every create/update returned 422.
 import json
+import logging
 import os
-from collections import Counter
+import time
+from collections import Counter, defaultdict
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordRequestForm
@@ -28,7 +30,9 @@ from .services import exporting as ex
 from .services import routines as rs
 from .services.assistant import Assistant
 from .services.timeslots import rebuild_time_slots
-from .services.views import routine_detail
+from .services.views import iso_utc, routine_detail
+
+log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -37,6 +41,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="AI Routine Generator", version="1.0.0", lifespan=lifespan)
+@app.middleware("http")
+async def unexpected_errors(request: Request, call_next):
+    """Added before CORS so a crash still reaches the browser as a readable error."""
+    try:
+        return await call_next(request)
+    except Exception:  # noqa: BLE001
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"detail": "The server hit an unexpected error. Please try again."})
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=get_settings().cors_origins,
@@ -61,7 +75,7 @@ def invalid_rule(_req, exc: InvalidRule):
 
 @app.exception_handler(IntegrityError)
 def integrity_error(_req, exc: IntegrityError):
-    return JSONResponse(status_code=409, content={"detail": "This change conflicts with existing data (duplicate code or record still in use)."})
+    return JSONResponse(status_code=409, content={"detail": "This change conflicts with existing data: a duplicate code, a record still in use, or a missing related record."})
 
 
 api = APIRouter(prefix="/api")
@@ -73,21 +87,32 @@ class LoginJSON(BaseModel):
     password: str
 
 
-def _login(db: Session, email: str, password: str) -> dict:
-    user = db.scalar(select(m.User).where(func.lower(m.User.email) == email.lower()))
+MAX_FAILED_LOGINS, LOCKOUT_SECONDS = 10, 300
+_failed: dict[tuple[str, str], list[float]] = defaultdict(list)  # per process; enough for one instance
+
+
+def _login(db: Session, email: str, password: str, request: Request) -> dict:
+    key = (email.lower(), request.client.host if request.client else "")
+    now = time.monotonic()
+    _failed[key] = [t for t in _failed[key] if now - t < LOCKOUT_SECONDS]
+    if len(_failed[key]) >= MAX_FAILED_LOGINS:
+        raise HTTPException(429, "Too many failed sign-ins. Wait 5 minutes and try again.")
+    user = db.scalar(select(m.User).where(func.lower(m.User.email) == email.lower()).order_by(m.User.id))
     if not user or not verify_password(password, user.password_hash) or not user.is_active:
+        _failed[key].append(now)
         raise HTTPException(401, "Incorrect email or password")
+    _failed.pop(key, None)
     return {"access_token": create_token(user), "token_type": "bearer", "user": sc.UserOut.model_validate(user).model_dump()}
 
 
 @api.post("/auth/login")
-def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    return _login(db, form.username, form.password)
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    return _login(db, form.username, form.password, request)
 
 
 @api.post("/auth/login-json")
-def login_json(body: LoginJSON, db: Session = Depends(get_db)):
-    return _login(db, body.email, body.password)
+def login_json(body: LoginJSON, request: Request, db: Session = Depends(get_db)):
+    return _login(db, body.email, body.password, request)
 
 
 @api.get("/auth/me", response_model=sc.UserOut)
@@ -188,7 +213,11 @@ def _sync_batch_size(db: Session, batch_id: int) -> None:
         return
     total = db.scalar(select(func.coalesce(func.sum(m.Section.student_count), 0)).where(m.Section.batch_id == batch_id))
     if total:
+        if batch.unsectioned_count is None:
+            batch.unsectioned_count = batch.student_count
         batch.student_count = int(total)
+    elif batch.unsectioned_count is not None:
+        batch.student_count, batch.unsectioned_count = batch.unsectioned_count, None
 
 
 def _batch_changed(db: Session, batch: m.Batch) -> None:
@@ -196,6 +225,13 @@ def _batch_changed(db: Session, batch: m.Batch) -> None:
 
 
 def _section_changed(db: Session, sec: m.Section) -> None:
+    twin = db.scalar(
+        select(m.Section.id).where(
+            m.Section.batch_id == sec.batch_id, func.lower(m.Section.name) == sec.name.lower(), m.Section.id != sec.id
+        )
+    )
+    if twin:
+        raise HTTPException(409, f"Section {sec.name} already exists in this batch.")
     _sync_batch_size(db, sec.batch_id)
     # a section moved to another batch must leave the old batch's assignments
     for ca in db.scalars(select(m.CourseAssignment).where(m.CourseAssignment.batch_id != sec.batch_id)):
@@ -260,10 +296,17 @@ def list_users(db: Session = Depends(get_db), _u=Depends(require("admin"))):
     return list(db.scalars(select(m.User).order_by(m.User.email)))
 
 
+def _unique_email(db: Session, email: str, uid: int | None = None) -> None:
+    other = db.scalar(select(m.User.id).where(func.lower(m.User.email) == email, m.User.id != (uid or 0)))
+    if other:
+        raise HTTPException(409, "A user with this email already exists.")
+
+
 @api.post("/users", response_model=sc.UserOut, status_code=201)
 def create_user(body: sc.UserIn, db: Session = Depends(get_db), _u=Depends(require("admin"))):
     if not body.password:
         raise HTTPException(422, "Password is required (min 8 characters)")
+    _unique_email(db, body.email)
     u = m.User(**body.model_dump(exclude={"password"}), password_hash=hash_password(body.password))
     db.add(u)
     db.commit()
@@ -277,6 +320,7 @@ def update_user(uid: int, body: sc.UserIn, db: Session = Depends(get_db), me_=De
         raise HTTPException(404, "Not found")
     if u.id == me_.id and (not body.is_active or body.role != "admin"):
         raise HTTPException(409, "You cannot deactivate your own account or remove your own admin role")
+    _unique_email(db, body.email, uid)
     for k, v in body.model_dump(exclude={"password"}).items():
         setattr(u, k, v)
     if body.password:
@@ -298,6 +342,13 @@ def deactivate_user(uid: int, db: Session = Depends(get_db), me_=Depends(require
 
 
 # ============================================================================ routines
+def _ids(text: str) -> list[int]:
+    try:
+        return [int(i) for i in text.split(",") if i.strip()]
+    except ValueError:
+        raise HTTPException(422, "ids must be numbers separated by commas")
+
+
 def _routine(db: Session, rid: int) -> m.GeneratedRoutine:
     r = db.get(m.GeneratedRoutine, rid)
     if not r:
@@ -327,7 +378,7 @@ def list_routines(db: Session = Depends(get_db), _u=Depends(get_current_user)):
         if not r.versions:
             continue
         v = rs.latest_version(r)
-        out.append({**rs._summary(r, v), "status": r.status, "run_key": r.run_key, "created_at": r.created_at.isoformat(), "versions": len(r.versions), "batch_ids": r.batch_ids, "batch_codes": sorted(codes[i] for i in r.batch_ids or [] if i in codes)})
+        out.append({**rs._summary(r, v), "status": r.status, "run_key": r.run_key, "created_at": iso_utc(r.created_at), "versions": len(r.versions), "batch_ids": r.batch_ids, "batch_codes": sorted(codes[i] for i in r.batch_ids or [] if i in codes)})
     return out
 
 
@@ -342,7 +393,7 @@ def compare(run_key: str | None = None, ids: str | None = None, db: Session = De
     if run_key:
         q = q.where(m.GeneratedRoutine.run_key == run_key)
     elif ids:
-        q = q.where(m.GeneratedRoutine.id.in_([int(i) for i in ids.split(",") if i]))
+        q = q.where(m.GeneratedRoutine.id.in_(_ids(ids)))
     else:
         raise HTTPException(422, "Provide run_key or ids")
     return [rs._summary(r, rs.latest_version(r)) for r in db.scalars(q.order_by(m.GeneratedRoutine.id)) if r.versions]
@@ -355,7 +406,7 @@ def published(db: Session = Depends(get_db), _u=Depends(get_current_user)):
     if not pub:
         return None
     v = db.get(m.RoutineVersion, pub.version_id)
-    return {"published_at": pub.published_at.isoformat(), "routine_id": v.routine_id, "version_id": v.id, **routine_detail(db, v.routine, v)}
+    return {"published_at": iso_utc(pub.published_at), "routine_id": v.routine_id, "version_id": v.id, **routine_detail(db, v.routine, v)}
 
 
 @api.get("/routines/{rid}")
@@ -416,14 +467,14 @@ def restore(rid: int, vid: int, db: Session = Depends(get_db), user=Depends(requ
 @api.post("/routines/{rid}/publish")
 def publish(rid: int, body: sc.PublishIn, db: Session = Depends(get_db), user=Depends(require("admin"))):
     pub = rs.publish(db, _routine(db, rid), user_id=user.id, note=body.note)
-    return {"published_id": pub.id, "version_id": pub.version_id, "published_at": pub.published_at.isoformat()}
+    return {"published_id": pub.id, "version_id": pub.version_id, "published_at": iso_utc(pub.published_at)}
 
 
 # ---------------------------------------------------------------- export / import
 @api.get("/routines/{rid}/export/pdf")
 def export_pdf(rid: int, view: str = "batch", version_id: int | None = None, ids: str | None = None, db: Session = Depends(get_db), _u=Depends(get_current_user)):
     r = _routine(db, rid)
-    data = ex.export_pdf(db, r, _version(db, r, version_id), view, [int(i) for i in ids.split(",")] if ids else None)
+    data = ex.export_pdf(db, r, _version(db, r, version_id), view, _ids(ids) if ids else None)
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="routine-{rid}-{view}.pdf"'})
 
 
@@ -449,7 +500,7 @@ async def import_routine(file: UploadFile = File(...), db: Session = Depends(get
     else:
         try:
             bundle = json.loads(raw)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             raise HTTPException(422, "File is neither a routine JSON bundle nor an .xlsx export")
     return ex.import_bundle(db, bundle, user_id=user.id, name=f"Imported – {file.filename}")
 
@@ -463,7 +514,7 @@ def chat(body: sc.ChatIn, db: Session = Depends(get_db), user=Depends(require("c
 @api.get("/assistant/history")
 def history(limit: int = Query(50, le=200), db: Session = Depends(get_db), user=Depends(get_current_user)):
     rows = list(db.scalars(select(m.ChatMessage).where(m.ChatMessage.user_id == user.id).order_by(m.ChatMessage.id.desc()).limit(limit)))
-    return [{"role": r.role, "content": r.content, "payload": r.payload, "created_at": r.created_at.isoformat()} for r in reversed(rows)]
+    return [{"role": r.role, "content": r.content, "payload": r.payload, "created_at": iso_utc(r.created_at)} for r in reversed(rows)]
 
 
 # ============================================================================ dashboard & config
@@ -479,11 +530,11 @@ def dashboard(db: Session = Depends(get_db), _u=Depends(get_current_user)):
     for r in routines:
         if r.versions:
             v = rs.latest_version(r)
-            latest.append({"id": r.id, "name": r.name, "status": r.status, "is_valid": v.is_valid, "version_no": v.version_no, "metrics": v.metrics, "created_at": r.created_at.isoformat()})
+            latest.append({"id": r.id, "name": r.name, "status": r.status, "is_valid": v.is_valid, "version_no": v.version_no, "metrics": v.metrics, "created_at": iso_utc(r.created_at)})
     pub_metrics = None
     if pub:
         pv = db.get(m.RoutineVersion, pub.version_id)
-        pub_metrics = {"routine_id": pv.routine_id, "routine_name": pv.routine.name, "version_no": pv.version_no, "metrics": pv.metrics, "published_at": pub.published_at.isoformat()}
+        pub_metrics = {"routine_id": pv.routine_id, "routine_name": pv.routine.name, "version_no": pv.version_no, "metrics": pv.metrics, "published_at": iso_utc(pub.published_at)}
     total_students = db.scalar(select(func.coalesce(func.sum(m.Batch.student_count), 0)))
     weekly_hours = sum(ca.course.weekly_hours for ca in db.scalars(select(m.CourseAssignment)))
     return {

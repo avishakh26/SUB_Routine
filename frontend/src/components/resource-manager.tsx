@@ -29,7 +29,7 @@ function singular(title: string): string {
 export type Field = {
   name: string;
   label: string;
-  type?: "text" | "number" | "select" | "multiselect" | "days" | "checkbox" | "textarea" | "time" | "json";
+  type?: "text" | "number" | "select" | "multiselect" | "days" | "checkbox" | "textarea" | "time" | "json" | "password";
   /** static options or name of a lookup resource ("rooms", "batches", …) */
   options?: { value: string | number; label: string }[];
   lookup?: string;
@@ -183,7 +183,7 @@ export function ResourceManager({
           toast.error(`${f.label}: invalid JSON`);
           return;
         }
-      } else if ((f.type === "text" || f.type === "textarea" || f.type === "time" || !f.type) && v === "") v = null;
+      } else if ((f.type === "text" || f.type === "textarea" || f.type === "time" || f.type === "password" || !f.type) && v === "") v = null;
       if (v === null && !f.nullable && f.default !== undefined) v = f.default;
       body[f.name] = v;
     }
@@ -397,6 +397,9 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
       break;
     case "time":
       input = <Input id={id} type="time" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case "password":
+      input = <Input id={id} type="password" autoComplete="new-password" value={value ?? ""} onChange={(e) => onChange(e.target.value)} />;
       break;
     case "number":
       input = <Input id={id} type="number" step={f.step ?? "any"} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} />;

@@ -48,7 +48,7 @@ const userFields: Field[] = [
   },
   { name: "department_id", label: "Department", type: "select", lookup: "departments", lookupLabel: (r) => r.code },
   { name: "is_active", label: "Active", type: "checkbox", help: "Account enabled", default: true },
-  { name: "password", label: "Password", hideInTable: true, help: "Min 8 characters. Leave empty to keep unchanged." },
+  { name: "password", label: "Password", type: "password", hideInTable: true, help: "Min 8 characters. Leave empty to keep unchanged." },
 ];
 
 export default function SettingsPage() {

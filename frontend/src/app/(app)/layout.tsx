@@ -62,6 +62,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
+  // pages hidden from the menu for this role must not open from a typed address either
+  const needed = NAV.flatMap((s) => s.items).find((i) => i.role && pathname.startsWith(i.href))?.role;
+  const allowed = !needed || can(needed);
+
   const nav = (
     <nav className="space-y-5">
       {NAV.map((sec) => (
@@ -132,7 +136,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <LogOut />
           </Button>
         </header>
-        <main className="min-w-0 flex-1 p-4 md:p-6">{children}</main>
+        <main className="min-w-0 flex-1 p-4 md:p-6">
+          {allowed ? children : <p className="text-sm text-muted-foreground">Your account does not have access to this page.</p>}
+        </main>
       </div>
     </div>
   );

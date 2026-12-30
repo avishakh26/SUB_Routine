@@ -257,8 +257,8 @@ export default function TimetablePage() {
             ) : (
               <Badge variant="destructive"><AlertTriangle /> {conflicts.length} conflict(s)</Badge>
             )}
-            {detail.routine.status === "published" && <Badge className="bg-blue-700">Published routine</Badge>}
-            {detail.is_published_version && <Badge variant="outline">This version is live</Badge>}
+            {detail.routine.status === "published" && !detail.is_published_version && <Badge variant="outline">A different version is published</Badge>}
+            {detail.is_published_version && <Badge className="bg-blue-700">This version is published</Badge>}
             <Badge variant="outline">{detail.routine.strategy_label}</Badge>
             <span className="text-xs text-muted-foreground">v{detail.version.version_no}: {detail.version.note}</span>
             <div className="ml-auto flex flex-wrap gap-2">

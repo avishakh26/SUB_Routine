@@ -130,7 +130,7 @@ def generate_options(
         return {"run_key": None, "options": [], "feasible": False, "diagnostics": diag}
 
     run_key = uuid.uuid4().hex[:12]
-    options = []
+    solved = []  # solve everything before writing, so no database lock is held while the solver runs
     previous: list[list[Placement]] = []
     diag = None
     for strat in strategies:
@@ -141,13 +141,14 @@ def generate_options(
             diag = explain_infeasibility(problem)
             best = solve(problem, strat, allow_partial=True, time_limit=time_limit)
             if best.ok and best.placements:
-                routine = _new_routine(db, sess, run_key, strat, batch_ids, user_id, name_prefix, suffix=" (best effort – INVALID)")
-                v = save_version(db, routine, problem, best.placements, note="Best-effort partial routine: not all classes could be placed", user_id=user_id, solver_status=best.status)
-                options.append(_summary(routine, v))
+                solved.append((strat, best, " (best effort – INVALID)", "Best-effort partial routine: not all classes could be placed", None))
             break
         previous.append(res.placements)
-        routine = _new_routine(db, sess, run_key, strat, batch_ids, user_id, name_prefix)
-        v = save_version(db, routine, problem, res.placements, note=f"Generated ({STRATEGIES[strat]['label']})", user_id=user_id, solver_status=res.status, objective=res.objective)
+        solved.append((strat, res, "", f"Generated ({STRATEGIES[strat]['label']})", res.objective))
+    options = []
+    for strat, res, suffix, note, objective in solved:
+        routine = _new_routine(db, sess, run_key, strat, batch_ids, user_id, name_prefix, suffix=suffix)
+        v = save_version(db, routine, problem, res.placements, note=note, user_id=user_id, solver_status=res.status, objective=objective)
         options.append(_summary(routine, v))
     db.commit()
     return {"run_key": run_key, "options": options, "feasible": diag is None, "diagnostics": diag}
@@ -266,6 +267,8 @@ def _apply_edit(db: Session, routine, version, class_id: int, day: int | None, s
     overrides = faculty_overrides_of(db, version)
     key = (cls.course_assignment_id, cls.session_index)
     if faculty_id is not None:
+        if db.get(m.Faculty, faculty_id) is None:
+            raise RoutineError("Faculty not found", 404)
         overrides[key] = faculty_id
     problem = build_problem(db, db.get(m.AcademicSession, routine.academic_session_id), routine.batch_ids or None, faculty_overrides=overrides)
     pls = []

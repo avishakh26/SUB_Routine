@@ -1,6 +1,8 @@
 """Serialize routines into view models (grid + enriched classes) for UI and exports."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from collections import defaultdict
 
 from sqlalchemy import select
@@ -10,6 +12,13 @@ from .. import models as m
 from ..scheduler.builder import build_grid
 from ..scheduler.problem import DAY_NAMES, DAY_SHORT, Grid
 from ..scheduler.solver import STRATEGIES
+
+
+def iso_utc(value: datetime | None) -> str | None:
+    """Stored times are UTC; SQLite drops the zone, and without it browsers read them as local time."""
+    if value is None:
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
 
 
 def grid_info(grid: Grid) -> dict:
@@ -91,7 +100,7 @@ def version_meta(v: m.RoutineVersion) -> dict:
         "note": v.note,
         "solver_status": v.solver_status,
         "is_valid": v.is_valid,
-        "created_at": v.created_at.isoformat() if v.created_at else None,
+        "created_at": iso_utc(v.created_at),
         "conflict_count": len(v.conflicts or []),
     }
 
@@ -130,7 +139,7 @@ def routine_detail(db: Session, routine: m.GeneratedRoutine, version: m.RoutineV
                 for b in batches
             ],
             "missing_batches": [{"id": b.id, "code": b.code} for b in missing],
-            "created_at": routine.created_at.isoformat() if routine.created_at else None,
+            "created_at": iso_utc(routine.created_at),
             "academic_session": sess.name if sess else "",
         },
         "version": {**version_meta(version), "metrics": version.metrics, "conflicts": version.conflicts, "unscheduled": version.unscheduled},

@@ -211,7 +211,8 @@ class Catalog:
 # ============================================================================ rule-based parser
 def rule_parse(text: str, cat: Catalog) -> list[dict]:
     actions: list[dict] = []
-    for sentence in [s for s in re.split(r"(?<=[.!?;])\s+|\n+", text) if s.strip()]:
+    joined = r"\s+(?:and then|then|and)\s+(?=(?:generate|regenerate|list|show|remove|delete|add|move|explain)\b)"
+    for sentence in [s for s in re.split(r"(?<=[.!?;])\s+|\n+|" + joined, text, flags=re.I) if s.strip()]:
         actions += _rule_parse_one(sentence.strip(), cat)
     return actions or [_blank("help")]
 
@@ -226,6 +227,10 @@ def _blank(t: str, **kw) -> dict:
 def _rule_parse_one(s: str, cat: Catalog) -> list[dict]:
     t = s.lower()
     batch_codes = [b.code for b in cat.batches if re.search(r"(?<!\d)" + re.escape(b.code.lower()) + r"(?!\d)", t)]
+    # keep batch numbers that don't exist, so the action is refused instead of applied to everyone
+    named = re.search(r"\bbatch(?:es)?\s+((?:\d+(?!\s*(?:-|min|h))(?:\s*(?:,\s*and|,|and|&)\s*)?)+)", t)
+    if named:
+        batch_codes += [n for n in re.findall(r"\d+", named.group(1)) if n not in batch_codes]
     day_m = re.search(DAY_RE, t)
     day = DAY_NAMES[parse_day(day_m.group(1))] if day_m else None
     count = None
@@ -249,7 +254,8 @@ def _rule_parse_one(s: str, cat: Catalog) -> list[dict]:
         hr = re.search(r"(\d+(?:\.\d+)?)\s*-?\s*(?:h|hour)", t)
         minutes = int(dur.group(1)) if dur else int(float(hr.group(1)) * 60) if hr else 30
         at = re.search(r"\b(?:at|from)\s+" + TIME_RE, t)
-        return [_blank("add_break", duration_minutes=minutes, start=parse_time(at.group(1)) if at else None, day=day)]
+        start = (parse_time(at.group(1)) or at.group(1).strip()) if at else None
+        return [_blank("add_break", duration_minutes=minutes, start=start, day=day, batches=batch_codes)]
 
     # generate
     if re.search(r"\b(generate|create|make|build|produce|prepare)\b", t) and re.search(r"\b(routines?|schedules?|timetables?|alternatives?|options?)\b", t):
@@ -286,6 +292,9 @@ def _rule_parse_one(s: str, cat: Catalog) -> list[dict]:
             return [_blank("add_constraint", constraint_kind="batch_no_class_before", batches=batch_codes, time=parse_time(bef.group(1)))]
         if day and re.search(r"\b(day off|off on|free on|no classes? on|holiday)\b", t):
             return [_blank("add_constraint", constraint_kind="batch_day_off", batches=batch_codes, day=day)]
+        if not neg and re.search(r"\bonly\b", t) and re.search(r"\bclass", t) and bool(aft) != bool(bef):
+            kind = "batch_no_class_after" if bef else "batch_no_class_before"
+            return [_blank("add_constraint", constraint_kind=kind, batches=batch_codes, time=parse_time((bef or aft).group(1)))]
         hrs = re.search(r"(?:max(?:imum)?|at most|no more than)\s+(\d+(?:\.\d+)?)\s*(?:h|hours)", t)
         if hrs:
             return [_blank("add_constraint", constraint_kind="max_daily_hours_batch", batches=batch_codes, hours=float(hrs.group(1)))]
@@ -564,16 +573,34 @@ class Assistant:
     def _add_break(self, a: dict):
         minutes = int(a.get("duration_minutes") or 30)
         day = parse_day(a.get("day")) if a.get("day") else None
-        start = parse_time(a.get("start")) if a.get("start") else None
+        codes = a.get("batches") or []
+        batches = [self.cat.batch(c) for c in codes]
+        if None in batches:
+            return f"⚠️ Unknown batch in: {', '.join(codes)}. Known batches: {', '.join(b.code for b in self.cat.batches)}.", False, set(), set()
+        start = None
+        if a.get("start"):
+            start = parse_time(a["start"])
+            if not start:
+                return f"⚠️ \"{a['start']}\" is not a valid time.", False, set(), set()
         if not start:
             start = self._best_break_time(minutes)
         end = to_hhmm(to_min(start) + minutes)
         days = [day] if day is not None else None
-        c = self._constraint("extra_break", {"start": start, "end": end, "days": days, "label": "Break"}, f"Break {start}-{end}" + (f" on {DAY_NAMES[day]}" if day is not None else " every working day"))
-        self.db.flush()
-        self.result["constraints"].append({"id": c.id, "description": c.description})
-        self.result["actions"].append({"type": "add_break", "id": c.id})
-        return f"☕ Added a {minutes}-minute break {start}–{end}" + (f" on {DAY_NAMES[day]}" if day is not None else " on every working day") + f" (rule #{c.id}).", True, set(), set()
+        when = f" on {DAY_NAMES[day]}" if day is not None else " on every working day"
+        ids = []
+        for batch in batches or [None]:
+            params = {"start": start, "end": end, "days": days, "label": "Break"}
+            if batch:
+                params["batch_id"] = batch.id
+            who = f" for batch {batch.code}" if batch else ""
+            c = self._constraint("extra_break", params, f"Break {start}-{end}{who}{when}")
+            self.db.flush()
+            self.result["constraints"].append({"id": c.id, "description": c.description})
+            ids.append(c.id)
+        self.result["actions"] += [{"type": "add_break", "id": i} for i in ids]
+        whom = f" for batch {', '.join(b.code for b in batches)}" if batches else ""
+        rules = ", ".join(f"#{i}" for i in ids)
+        return f"☕ Added a {minutes}-minute break {start}–{end}{whom}{when} (rule {rules}).", True, set(), {b.id for b in batches}
 
     def _best_break_time(self, minutes: int) -> str:
         """Deterministically choose the least disruptive window between 10:00 and 16:00."""

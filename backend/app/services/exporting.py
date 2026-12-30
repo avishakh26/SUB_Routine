@@ -349,10 +349,15 @@ def export_bundle(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVe
 
 
 def import_bundle(db: Session, bundle: dict, *, user_id: int | None, name: str | None = None) -> dict:
-    if bundle.get("format") != "routine-bundle/v1":
+    if not isinstance(bundle, dict) or bundle.get("format") != "routine-bundle/v1":
         raise RoutineError("Unsupported file: expected format 'routine-bundle/v1'.")
     from ..scheduler.builder import current_session
 
+    rows = bundle.get("classes")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise RoutineError("The file has no classes to import.")
+    if not isinstance(bundle.get("routine", {}), dict) or not isinstance(bundle.get("batches", []), list):
+        raise RoutineError("The file is damaged: unexpected structure.")
     sess = current_session(db)
     batches = {b.code: b for b in db.scalars(select(m.Batch))}
     rooms = {r.number: r for r in db.scalars(select(m.Room))}
@@ -383,14 +388,18 @@ def import_bundle(db: Session, bundle: dict, *, user_id: int | None, name: str |
         if day is None:
             errors.append(f"Row {i}: unknown day {row.get('day')}")
             continue
-        start = g.slot_of(row["start"])
-        end = g.slot_of(row["end"], ceil=True)
-        key = (ca.id, int(row.get("session", 0)))
+        try:
+            start = g.slot_of(row["start"])
+            end = g.slot_of(row["end"], ceil=True)
+            key = (ca.id, int(row.get("session", 0)))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            errors.append(f"Row {i}: bad start, end or session")
+            continue
         fac = faculty.get(str(row.get("faculty")))
         if fac and fac.id != ca.faculty_id:
             overrides[key] = fac.id
         placements.append(Placement(ca.id, key[1], day, start, max(1, end - start), room.id))
-    if errors and not placements:
+    if not placements:
         raise RoutineError("Import failed: " + "; ".join(errors[:5]))
     if overrides:
         problem = build_problem(db, sess, batch_ids, faculty_overrides=overrides)
@@ -402,6 +411,15 @@ def import_bundle(db: Session, bundle: dict, *, user_id: int | None, name: str |
 
 
 def xlsx_to_bundle(data: bytes) -> dict:
+    try:
+        return _read_xlsx(data)
+    except RoutineError:
+        raise
+    except Exception:  # noqa: BLE001 — any damaged or foreign workbook
+        raise RoutineError("This is not a readable routine .xlsx export.", 422)
+
+
+def _read_xlsx(data: bytes) -> dict:
     wb = load_workbook(io.BytesIO(data), read_only=True)
     if "Master" not in wb.sheetnames:
         raise RoutineError("Workbook has no 'Master' sheet.")

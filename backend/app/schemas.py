@@ -34,12 +34,12 @@ class ORM(BaseModel):
 
 
 # ---------------------------------------------------------------- departments / sessions
-class DepartmentIn(BaseModel):
+class DepartmentBase(BaseModel):
     code: str = Field(min_length=1, max_length=20)
     name: str = Field(min_length=1)
 
 
-class DepartmentOut(DepartmentIn, ORM):
+class DepartmentOut(DepartmentBase, ORM):
     id: int
 
 
@@ -52,7 +52,7 @@ class BreakSpec(BaseModel):
     v_order = _ordered("start", "end")
 
 
-class AcademicSessionIn(BaseModel):
+class AcademicSessionBase(BaseModel):
     name: str
     is_current: bool = False
     working_days: list[int] = [0, 1, 2, 3, 4]
@@ -66,31 +66,31 @@ class AcademicSessionIn(BaseModel):
     v_order = _ordered("day_start", "day_end", "day end")
 
 
-class AcademicSessionOut(AcademicSessionIn, ORM):
+class AcademicSessionOut(AcademicSessionBase, ORM):
     id: int
 
 
-class SemesterIn(BaseModel):
+class SemesterBase(BaseModel):
     academic_session_id: int
     name: str
     level: int = 1
 
 
-class SemesterOut(SemesterIn, ORM):
+class SemesterOut(SemesterBase, ORM):
     id: int
 
 
 # ---------------------------------------------------------------- rooms
-class RoomTypeIn(BaseModel):
+class RoomTypeBase(BaseModel):
     name: str
     is_lab: bool = False
 
 
-class RoomTypeOut(RoomTypeIn, ORM):
+class RoomTypeOut(RoomTypeBase, ORM):
     id: int
 
 
-class RoomIn(BaseModel):
+class RoomBase(BaseModel):
     number: str
     name: str
     building: Optional[str] = None
@@ -101,11 +101,11 @@ class RoomIn(BaseModel):
     is_active: bool = True
 
 
-class RoomOut(RoomIn, ORM):
+class RoomOut(RoomBase, ORM):
     id: int
 
 
-class RoomAvailabilityIn(BaseModel):
+class RoomAvailabilityBase(BaseModel):
     room_id: int
     day: int = Field(ge=0, le=6)
     start_time: str
@@ -116,12 +116,12 @@ class RoomAvailabilityIn(BaseModel):
     v_order = _ordered("start_time", "end_time")
 
 
-class RoomAvailabilityOut(RoomAvailabilityIn, ORM):
+class RoomAvailabilityOut(RoomAvailabilityBase, ORM):
     id: int
 
 
 # ---------------------------------------------------------------- batches / faculty / courses
-class BatchIn(BaseModel):
+class BatchBase(BaseModel):
     code: str
     department_id: int
     semester_id: Optional[int] = None
@@ -129,7 +129,7 @@ class BatchIn(BaseModel):
     notes: Optional[str] = None
 
 
-class BatchOut(BatchIn, ORM):
+class BatchOut(BatchBase, ORM):
     id: int
 
 
@@ -172,6 +172,8 @@ def preferences_error(pref: dict) -> Optional[str]:
 
 def constraint_error(ctype: str, p: dict) -> Optional[str]:
     """Why a committee rule's parameters cannot be enforced, or None if they can."""
+    if ctype == "extra_break" and p.get("batch_id") is not None and type(p["batch_id"]) is not int:
+        return "batch_id must be a number"
     ids = {
         "faculty_unavailable": "faculty_id",
         "batch_no_class_after": "batch_id",
@@ -219,6 +221,36 @@ class FacultyBase(BaseModel):
 
 
 class FacultyIn(FacultyBase):
+    @field_validator("code", "name")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        return v.strip()
+
+    @field_validator("email")
+    @classmethod
+    def _mail(cls, v):
+        if v in (None, ""):
+            return None
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v.strip()):
+            raise ValueError("enter a valid email address")
+        return v.strip()
+
+    @field_validator("max_hours_per_day")
+    @classmethod
+    def _day(cls, v):
+        if v > 24:
+            raise ValueError("cannot exceed 24")
+        return v
+
+    @field_validator("max_hours_per_week")
+    @classmethod
+    def _week(cls, v):
+        if v > 168:
+            raise ValueError("cannot exceed 168")
+        return v
+
     @field_validator("preferences")
     @classmethod
     def _preferences(cls, v: dict) -> dict:
@@ -232,7 +264,7 @@ class FacultyOut(FacultyBase, ORM):
     id: int
 
 
-class FacultyAvailabilityIn(BaseModel):
+class FacultyAvailabilityBase(BaseModel):
     faculty_id: int
     day: int = Field(ge=0, le=6)
     start_time: str
@@ -243,11 +275,11 @@ class FacultyAvailabilityIn(BaseModel):
     v_order = _ordered("start_time", "end_time")
 
 
-class FacultyAvailabilityOut(FacultyAvailabilityIn, ORM):
+class FacultyAvailabilityOut(FacultyAvailabilityBase, ORM):
     id: int
 
 
-class CourseIn(BaseModel):
+class CourseBase(BaseModel):
     code: str
     name: str
     department_id: Optional[int] = None
@@ -261,11 +293,11 @@ class CourseIn(BaseModel):
     special_instructions: Optional[str] = None
 
 
-class CourseOut(CourseIn, ORM):
+class CourseOut(CourseBase, ORM):
     id: int
 
 
-class CourseAssignmentIn(BaseModel):
+class CourseAssignmentBase(BaseModel):
     course_id: int
     batch_id: int
     faculty_id: int
@@ -287,7 +319,7 @@ class CourseAssignmentIn(BaseModel):
     v_order = _ordered("preferred_start", "preferred_end", "preferred end")
 
 
-class CourseAssignmentOut(CourseAssignmentIn, ORM):
+class CourseAssignmentOut(CourseAssignmentBase, ORM):
     id: int
 
 
@@ -334,6 +366,28 @@ class UserIn(BaseModel):
     is_active: bool = True
     password: Optional[str] = Field(default=None, min_length=8)
 
+    @field_validator("email")
+    @classmethod
+    def _mail(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+            raise ValueError("enter a valid email address")
+        return v
+
+    @field_validator("full_name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        return v.strip()
+
+    @field_validator("password")
+    @classmethod
+    def _bytes(cls, v):
+        if v and len(v.encode()) > 72:
+            raise ValueError("password is too long (72 bytes at most)")
+        return v
+
 
 class UserOut(ORM):
     id: int
@@ -375,3 +429,101 @@ class ChatIn(BaseModel):
 
 class PublishIn(BaseModel):
     note: Optional[str] = None
+
+
+# ---------------------------------------------------------------- input rules
+# Applied to what people send, not to stored rows, so old data can still be listed and repaired.
+EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
+
+def _text(cls, v: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError("must not be blank")
+    return v
+
+
+def _days(cls, v):
+    if v is not None and not all(_is_day(d) for d in v):
+        raise ValueError("days must be 0 (Monday) to 6 (Sunday)")
+    return v
+
+
+def _within(low, high):
+    def check(cls, v):
+        if v is not None and not low <= v <= high:
+            raise ValueError(f"must be between {low} and {high}")
+        return v
+
+    return check
+
+
+def _required_time(cls, v):
+    if not v:
+        raise ValueError("time is required")
+    return v
+
+
+def _email(cls, v):
+    if v in (None, ""):
+        return None
+    v = v.strip().lower()
+    if not re.match(EMAIL, v):
+        raise ValueError("enter a valid email address")
+    return v
+
+
+class DepartmentIn(DepartmentBase):
+    v_text = field_validator("code", "name")(_text)
+
+
+class AcademicSessionIn(AcademicSessionBase):
+    v_text = field_validator("name")(_text)
+    v_days = field_validator("working_days")(_days)
+
+    @field_validator("working_days")
+    @classmethod
+    def _some_day(cls, v):
+        if not v:
+            raise ValueError("choose at least one working day")
+        return v
+
+
+class SemesterIn(SemesterBase):
+    v_text = field_validator("name")(_text)
+
+
+class RoomTypeIn(RoomTypeBase):
+    v_text = field_validator("name")(_text)
+
+
+class RoomIn(RoomBase):
+    v_text = field_validator("number", "name")(_text)
+    v_days = field_validator("available_days")(_days)
+    v_capacity = field_validator("capacity")(_within(1, 100_000))
+
+
+class RoomAvailabilityIn(RoomAvailabilityBase):
+    v_required = field_validator("start_time", "end_time")(_required_time)
+
+
+class BatchIn(BatchBase):
+    v_text = field_validator("code")(_text)
+    v_count = field_validator("student_count")(_within(1, 100_000))
+
+
+class FacultyAvailabilityIn(FacultyAvailabilityBase):
+    v_required = field_validator("start_time", "end_time")(_required_time)
+
+
+class CourseIn(CourseBase):
+    v_text = field_validator("code", "name")(_text)
+    v_credit = field_validator("credit_hours")(_within(0, 30))
+    v_weekly = field_validator("weekly_hours")(_within(0.5, 60))
+    v_minutes = field_validator("session_minutes")(_within(10, 720))
+
+
+class CourseAssignmentIn(CourseAssignmentBase):
+    v_sessions = field_validator("sessions_per_week")(_within(1, 7))
+    v_minutes = field_validator("session_minutes")(_within(10, 720))
+    v_days = field_validator("preferred_days")(_days)
