@@ -110,6 +110,36 @@ Demo university name: Stamford University Bangladesh (`UNIVERSITY_NAME`). Fall 2
 (Room 403 under maintenance Wednesday morning), 11 faculty with availability windows, batches 881 to 884, 21 course
 assignments (Batch 882 takes CSE 401 to 405).
 
+### Optional 500-student demo
+
+For a separate demo, run these commands from the project root in a new PowerShell window.
+The seed skips databases that already contain users. Keep the same database setting when restarting the API.
+
+```powershell
+cd backend
+$env:DATABASE_URL = "sqlite:///./demo81.db"
+$env:CORS_ORIGINS = "http://localhost:3011,http://127.0.0.1:3011"
+$env:LLM_ENABLED = "false"
+.venv\Scripts\python -m app.seed --sections
+.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8011
+```
+
+In another PowerShell window from the project root, build and serve the demo frontend.
+The API address is embedded at build time. Rebuild with your usual environment before serving a different API.
+
+```powershell
+cd frontend
+$env:NEXT_PUBLIC_API_URL = "http://localhost:8011/api"
+npm run build
+npm run start -- --hostname 127.0.0.1 --port 3011
+```
+
+Open http://localhost:3011/generate with the demo admin account. Batches 81–88 have
+32, 56, 99, 36, 75, 48, 90 and 64 students respectively. Each has sections A and B,
+and 87 also has C. Each batch shares four weekly lectures and each section has one lab.
+Expect 49 classes across all batches, including seven for batch 87. Batch 83 needs
+the 100-seat lecture hall for shared classes.
+
 ## Sections and merged classes
 
 A batch can be split into sections (A, B, …) under **Batches → Sections**, each with its own student count; the

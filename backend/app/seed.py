@@ -1,6 +1,7 @@
-"""Realistic multi-batch seed data (CSE + EEE, five batches, shared faculty and rooms).
+"""Realistic multi-batch seed data (CSE + EEE, shared faculty and rooms).
 
 Run:  python -m app.seed            (idempotent: skips if data exists)
+      python -m app.seed --sections (batches 81-88 on an empty database)
       python -m app.seed --reset    (drops and recreates every table first)
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from .services.timeslots import rebuild_time_slots
 SUN, MON, TUE, WED, THU = 6, 0, 1, 2, 3
 
 
-def seed(db: Session) -> None:
+def seed(db: Session, *, sections: bool = False) -> None:
     if db.scalar(select(m.User).limit(1)):
         return
     cse = m.Department(code="CSE", name="Computer Science & Engineering")
@@ -81,6 +82,8 @@ def seed(db: Session) -> None:
         ("305", "Physics Lab", 50, "Physics Lab"),
         ("306", "Electronics Lab", 40, "Electronics Lab"),
     ]
+    if sections:
+        rooms.append(("502", "Lecture Hall 502", 100, "Classroom"))
     room_objs = {}
     for num, name, cap, t in rooms:
         r = m.Room(number=num, name=name, capacity=cap, room_type_id=rt[t].id, building="Academic Building 2", department_id=cse.id)
@@ -116,8 +119,20 @@ def seed(db: Session) -> None:
 
     # ---------------------------------------------------------------- batches
     batches = {}
-    for code, size, sem in [("881", 40, sem_l4), ("882", 45, sem_l4), ("883", 38, sem_l3), ("884", 50, sem_l2)]:
+    rows = [("881", 40, sem_l4), ("882", 45, sem_l4), ("883", 38, sem_l3), ("884", 50, sem_l2)]
+    if sections:
+        rows = [
+            ("81", 32, sem_l4), ("82", 56, sem_l4), ("83", 99, sem_l3), ("84", 36, sem_l3),
+            ("85", 75, sem_l2), ("86", 48, sem_l2), ("87", 90, sem_l2), ("88", 64, sem_l2),
+        ]
+    for code, size, sem in rows:
         b = m.Batch(code=code, department_id=cse.id, semester_id=sem.id, student_count=size)
+        if sections:
+            b.unsectioned_count = size
+            names = "ABC" if code == "87" else "AB"
+            count, remainder = divmod(size, len(names))
+            b.sections = [m.Section(name=name, student_count=count + (i < remainder))
+                          for i, name in enumerate(names)]
         db.add(b)
         batches[code] = b
     db.flush()
@@ -171,6 +186,28 @@ def seed(db: Session) -> None:
         ],
     }
     db.flush()
+    if sections:
+        # Two shared lectures and a separate practical for each section.
+        courses = {c.code: c for items in plan.values() for c, _ in items}
+        teaching = {
+            "81": ("CSE 411", "CSE 412", "CSE 414", "FX", "SR"),
+            "82": ("CSE 401", "CSE 402", "CSE 405", "FZ", "FY"),
+            "83": ("CSE 301", "CSE 302", "CSE 304", "NI", "TH"),
+            "84": ("CSE 301", "CSE 303", "CSE 304", "MK", "FX"),
+            "85": ("CSE 201", "CSE 202", "CSE 203", "FY", "FA"),
+            "86": ("PHY 201", "CSE 202", "PHY 202", "MK", "RC"),
+            "87": ("CSE 201", "CSE 202", "CSE 203", "SR", "NI"),
+            "88": ("CSE 201", "CSE 202", "CSE 203", "TH", "FZ"),
+        }
+        for code, (first, second, lab, lecturer, instructor) in teaching.items():
+            batch = batches[code]
+            for subject in (first, second):
+                db.add(m.CourseAssignment(batch=batch, course=courses[subject], faculty=fac[lecturer]))
+            for section in batch.sections:
+                db.add(m.CourseAssignment(batch=batch, course=courses[lab], faculty=fac[instructor],
+                                          section_ids=[section.id]))
+        db.commit()
+        return
     for bcode, items in plan.items():
         for c, fcode in items:
             db.add(m.CourseAssignment(course_id=c.id, batch_id=batches[bcode].id, faculty_id=fac[fcode].id))
@@ -184,7 +221,7 @@ def main() -> None:
         Base.metadata.drop_all(bind=engine)
     init_db()
     with SessionLocal() as db:
-        seed(db)
+        seed(db, sections="--sections" in sys.argv)
     print("Seed complete.")
 
 
