@@ -50,7 +50,7 @@ def _required_time(cls, v):
 
 
 class BreakSpec(BaseModel):
-    label: str = "Break"
+    label: str = Field(default="Break", max_length=60)
     start: str
     end: str
     days: Optional[list[int]] = None
@@ -233,6 +233,10 @@ class FacultyBase(BaseModel):
 
 
 class FacultyIn(FacultyBase):
+    code: str = Field(max_length=30)
+    name: str = Field(max_length=200)
+    email: Optional[str] = Field(default=None, max_length=200)
+
     @field_validator("code", "name")
     @classmethod
     def _text(cls, v: str) -> str:
@@ -357,6 +361,8 @@ class ConstraintBase(BaseModel):
 
 
 class ConstraintIn(ConstraintBase):
+    source: str = Field(default="manual", max_length=20)
+
     @model_validator(mode="after")
     def _params(self):
         # a rule that is switched off is not enforced, so a broken one can still be disabled
@@ -371,8 +377,8 @@ class ConstraintOut(ConstraintBase, ORM):
 
 
 class UserIn(BaseModel):
-    email: str
-    full_name: str
+    email: str = Field(max_length=200)
+    full_name: str = Field(max_length=200)
     role: Literal["admin", "committee", "viewer"] = "viewer"
     department_id: Optional[int] = None
     is_active: bool = True
@@ -480,10 +486,14 @@ def _email(cls, v):
 
 
 class DepartmentIn(DepartmentBase):
+    name: str = Field(max_length=200)
+
     v_text = field_validator("code", "name")(_text)
 
 
 class AcademicSessionIn(AcademicSessionBase):
+    name: str = Field(max_length=100)
+
     v_required = field_validator("day_start", "day_end")(_required_time)
 
     @model_validator(mode="after")
@@ -508,33 +518,50 @@ class AcademicSessionIn(AcademicSessionBase):
 
 
 class SemesterIn(SemesterBase):
+    name: str = Field(max_length=100)
+
     v_text = field_validator("name")(_text)
 
 
 class RoomTypeIn(RoomTypeBase):
+    name: str = Field(max_length=60)
+
     v_text = field_validator("name")(_text)
 
 
 class RoomIn(RoomBase):
+    number: str = Field(max_length=30)
+    name: str = Field(max_length=120)
+    building: Optional[str] = Field(default=None, max_length=120)
+
     v_text = field_validator("number", "name")(_text)
     v_days = field_validator("available_days")(_days)
     v_capacity = field_validator("capacity")(_within(1, 100_000))
 
 
 class RoomAvailabilityIn(RoomAvailabilityBase):
+    reason: Optional[str] = Field(default=None, max_length=200)
+
     v_required = field_validator("start_time", "end_time")(_required_time)
 
 
 class BatchIn(BatchBase):
+    code: str = Field(max_length=30)
+
     v_text = field_validator("code")(_text)
     v_count = field_validator("student_count")(_within(1, 100_000))
 
 
 class FacultyAvailabilityIn(FacultyAvailabilityBase):
+    reason: Optional[str] = Field(default=None, max_length=200)
+
     v_required = field_validator("start_time", "end_time")(_required_time)
 
 
 class CourseIn(CourseBase):
+    code: str = Field(max_length=30)
+    name: str = Field(max_length=200)
+
     v_text = field_validator("code", "name")(_text)
     v_credit = field_validator("credit_hours")(_within(0, 30))
     v_weekly = field_validator("weekly_hours")(_within(0.5, 60))

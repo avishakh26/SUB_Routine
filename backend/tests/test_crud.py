@@ -65,3 +65,25 @@ def test_reversed_time_range_rejected(client, admin, payloads, resource, body):
     r = client.post(f"/api/{resource}", json={**payloads[resource], **body}, headers=admin)
     assert r.status_code == 422
     assert "must be after" in r.text
+
+
+def test_storage_length_limits(client, admin, payloads):
+    # SQLite accepts overlong VARCHAR values that PostgreSQL rejects on flush.
+    limits = {
+        "departments": ("name", 200), "academic-sessions": ("name", 100),
+        "semesters": ("name", 100), "room-types": ("name", 60),
+        "rooms": ("number", 30), "batches": ("code", 30),
+        "faculty": ("name", 200), "courses": ("code", 30),
+        "faculty-availability": ("reason", 200), "room-availability": ("reason", 200),
+        "constraints": ("source", 20),
+    }
+    for resource, (key, length) in limits.items():
+        body = {**payloads[resource], key: "x" * length}
+        assert client.post(f"/api/{resource}", headers=admin, json=body).status_code == 201, resource
+        body[key] += "y"
+        res = client.post(f"/api/{resource}", headers=admin, json=body)
+        assert res.status_code == 422, (resource, res.text)
+    user = {"full_name": "x" * 201, "email": "new@routine.local", "password": "DemoOnly123"}
+    assert client.post("/api/users", headers=admin, json=user).status_code == 422
+    session = {**payloads["academic-sessions"], "breaks": [{"label": "x"*61, "start": "10:00", "end": "10:30"}]}
+    assert client.post("/api/academic-sessions", headers=admin, json=session).status_code == 422
