@@ -204,3 +204,39 @@ def test_chats_are_kept_apart_and_restorable(client, admin):
     other = token(client, "committee@routine.local", "Committee@123")
     assert client.get("/api/assistant/conversations", headers=other).json() == []
     assert client.get("/api/assistant/history?conversation_id=a", headers=other).json() == []
+
+
+def test_local_model_changes_wait_for_confirmation(client, admin, provider, monkeypatch):
+    from app.config import get_settings
+    from app.services import local_model
+
+    room = client.get("/api/rooms", headers=admin).json()[0]
+    action = dict(type="update_record", resource="rooms", match_json=json.dumps({"id": room["id"]}),
+                  changes_json=json.dumps({"capacity": 71}))
+    monkeypatch.setattr(get_settings(), "local_llm_model", "test-model")
+    monkeypatch.setattr(local_model, "ask", lambda *a: json.dumps({"actions": [action]}))
+    capacity = lambda: client.get(f"/api/rooms/{room['id']}", headers=admin).json()["capacity"]
+    say = lambda message: client.post("/api/assistant/chat", headers=admin,
+                                      json={"message": message, "conversation_id": "c1"}).json()
+
+    proposal = say("make the first room hold seventy one")
+    assert proposal["parser"] == "local" and proposal["pending"] and capacity() == room["capacity"]
+    assert "Nothing was changed" in say("no")["reply"] and capacity() == room["capacity"]
+    say("yes")  # a cancelled proposal cannot be revived
+    assert capacity() == room["capacity"]
+    say("make the first room hold seventy one")
+    assert "Updated" in say("yes")["reply"] and capacity() == 71
+    assert not provider[0]  # Claude is never called when a local model is set
+
+
+def test_unreachable_local_model_falls_back_to_rules(client, admin, monkeypatch):
+    import httpx
+
+    from app.config import get_settings
+
+    def refuse(*args, **kwargs):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(get_settings(), "local_llm_model", "test-model")
+    monkeypatch.setattr(httpx, "post", refuse)
+    assert chat(client, admin, "List rules")["parser"] == "rules"

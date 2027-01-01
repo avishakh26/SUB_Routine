@@ -48,6 +48,9 @@ class Settings:
         # The LLM is optional: when no key/credential is configured the deterministic
         # rule-based parser handles every assistant request.
         self.llm_enabled: bool = os.getenv("LLM_ENABLED", "auto").lower() != "false"
+        # A model run by Ollama on this machine, e.g. "qwen2.5:3b". When set it is used instead of Claude.
+        self.local_llm_model: str = os.getenv("LOCAL_LLM_MODEL", "").strip()
+        self.local_llm_url: str = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:11434").rstrip("/")
         self.solver_time_limit: float = float(os.getenv("SOLVER_TIME_LIMIT", "8"))
         self.solver_workers: int = int(os.getenv("SOLVER_WORKERS", "8"))
 

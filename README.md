@@ -197,6 +197,19 @@ project virtual environment. This makes billable Anthropic requests using only a
 fresh in-memory demo catalog. Offline fallback fails the live checks. The normal
 pytest suite uses simulated HTTP responses and does not require a key.
 
+### Free local AI (no API key)
+
+The assistant can use a model running on your own PC through [Ollama](https://ollama.com). Nothing is sent to an
+outside service.
+
+```powershell
+ollama pull qwen2.5:3b
+```
+
+Add `LOCAL_LLM_MODEL=qwen2.5:3b` to `backend/.env` and restart the backend. The model is then used instead of Claude.
+Because a small model can misread a request, every change it proposes waits for you to press **Apply** (or reply "yes").
+If Ollama is not running, the set commands keep working.
+
 ### Editing records by prompt
 
 The assistant can also list, create, change and delete records: departments, academic sessions, semesters, room types,

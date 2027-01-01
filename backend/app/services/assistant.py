@@ -25,7 +25,7 @@ from ..schemas import constraint_error
 from ..scheduler.builder import current_session
 from ..scheduler.problem import DAY_NAMES, to_hhmm, to_min
 from ..scheduler.solver import STRATEGIES
-from . import records, routines as rs
+from . import local_model, records, routines as rs
 
 log = logging.getLogger(__name__)
 
@@ -356,6 +356,19 @@ def llm_parse(text: str, cat: Catalog, sess: m.AcademicSession) -> list[dict] | 
     return [action.model_dump() for action in plan.actions]
 
 
+def local_parse(text: str, cat: Catalog, sess: m.AcademicSession) -> list[dict] | None:
+    raw = local_model.ask(SYSTEM_PROMPT, f"University data: {_catalog_context(cat, sess)}\n\nInstruction: {text}", ACTION_SCHEMA)
+    if raw is None:
+        return None
+    try:
+        plan = ParsedInstruction.model_validate_json(raw)
+    except ValidationError:
+        plan = None
+    if not plan or not plan.actions:
+        raise rs.RoutineError("I did not understand that. No changes were made. Try rewording it.", 422)
+    return [action.model_dump() for action in plan.actions]
+
+
 def llm_explain(summary: str, facts: dict) -> str | None:
     """Optional: rephrase deterministic diagnostics in plain language (facts are authoritative)."""
     if not _llm_available():
@@ -401,6 +414,10 @@ class Assistant:
 
     # ---------------------------------------------------------------- entry
     def handle(self, text: str) -> dict:
+        word = text.lower().strip().rstrip(".!")
+        pending = self._pending() if word in {"yes", "apply", "no", "cancel"} else None
+        if pending and word in {"no", "cancel"}:
+            return self._finish(text, "Cancelled. Nothing was changed.")
         # Answer common read-only questions locally even during a provider outage.
         query = text.lower().strip().rstrip("?.!")
         if query in {"list batches", "show batches", "how many students", "how many batches"}:
@@ -411,15 +428,27 @@ class Assistant:
             actions = None
         if record := records.local_record(text):
             actions = [record]
-        local = actions is not None
-        if not local:
-            actions = llm_parse(text, self.cat, self.sess)
-        parser = "rules" if local else "llm"
+        parser = "rules"
+        if pending:
+            actions, parser = pending, "local"
+        elif actions is None and get_settings().local_llm_model:
+            if (actions := local_parse(text, self.cat, self.sess)) is not None:
+                parser = "local"
+        elif actions is None:
+            if (actions := llm_parse(text, self.cat, self.sess)) is not None:
+                parser = "llm"
         if actions is None:
             actions = rule_parse(text, self.cat)
             parser = "rules"
         self.result["parser"] = parser
         self.result["parsed"] = actions
+        # a small local model can misread a request, so its changes wait for the user's yes
+        if parser == "local" and not pending and any(a["type"] not in local_model.READ_ONLY for a in actions):
+            if any(a["type"] == "delete_record" for a in actions):
+                raise rs.RoutineError("To delete one record, send Delete <resource> #ID.", 422)
+            self.result["pending"] = actions
+            lines = "\n".join(f"- {local_model.describe(a)}" for a in actions)
+            return self._finish(text, f"Please check this before I do it:\n{lines}\n\nReply **yes** to apply or **no** to cancel.")
         replies: list[str] = []
         needs_regen = False
         affected_fac: set[int] = set()
@@ -448,15 +477,24 @@ class Assistant:
         if needs_regen:
             replies.append(self._regenerate(affected_fac, affected_batch))
         self.db.commit()
-        reply = "\n\n".join(r for r in replies if r)
+        return self._finish(text, "\n\n".join(r for r in replies if r))
+
+    def _finish(self, text: str, reply: str) -> dict:
         self._log(text, reply)
         self.result["reply"] = reply
         return self.result
 
+    def _pending(self) -> list[dict] | None:
+        """Changes proposed by the previous reply in this chat; any later reply replaces them."""
+        rows = self.db.scalars(select(m.ChatMessage).where(m.ChatMessage.user_id == self.uid, m.ChatMessage.role == "assistant")
+                              .order_by(m.ChatMessage.id.desc()))
+        last = next((r for r in rows if (r.payload or {}).get("conversation_id") == self.conversation_id), None)
+        return (last.payload or {}).get("pending") if last else None
+
     def _log(self, text: str, reply: str) -> None:
         chat = {"conversation_id": self.conversation_id} if self.conversation_id else {}
         self.db.add(m.ChatMessage(user_id=self.uid, role="user", content=text, payload=chat))
-        self.db.add(m.ChatMessage(user_id=self.uid, role="assistant", content=reply, payload=chat | {k: v for k, v in self.result.items() if k in ("routine_id", "version_id", "parser")}))
+        self.db.add(m.ChatMessage(user_id=self.uid, role="assistant", content=reply, payload=chat | {k: v for k, v in self.result.items() if k in ("routine_id", "version_id", "parser", "pending")}))
         self.db.commit()
 
     def _target_routine(self) -> m.GeneratedRoutine | None:

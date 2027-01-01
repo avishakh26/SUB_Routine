@@ -10,6 +10,7 @@ import type { Diagnostics, RoutineSummary } from "@/lib/types";
 import { ComparisonTable } from "@/components/metrics";
 import { DiagnosticsCard } from "@/components/diagnostics";
 import { RoutinePicker } from "@/components/routine-picker";
+import { RobotBuddy } from "@/components/robot-buddy";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,7 +18,8 @@ import { Textarea } from "@/components/ui/textarea";
 
 type ChatResult = {
   reply: string;
-  parser: "llm" | "rules";
+  parser: "llm" | "local" | "rules";
+  pending?: unknown[];
   routine_id: number | null;
   version_id: number | null;
   options: RoutineSummary[];
@@ -34,7 +36,7 @@ const newChatId = () => Date.now().toString(36) + Math.random().toString(36).sli
 /** Saved replies keep their routine link; comparison tables and diagnostics are not stored. */
 function restore({ role, content, payload }: Saved): Msg {
   if (role === "user" || !payload.parser) return { role, content };
-  return { role, content, result: { reply: content, parser: payload.parser, routine_id: payload.routine_id ?? null, version_id: payload.version_id ?? null, options: [], diagnostics: null, constraints: [] } };
+  return { role, content, result: { reply: content, parser: payload.parser, routine_id: payload.routine_id ?? null, version_id: payload.version_id ?? null, pending: payload.pending, options: [], diagnostics: null, constraints: [] } };
 }
 
 /** Minimal markdown: **bold**, bullet lists, line breaks. */
@@ -200,7 +202,7 @@ export function AssistantChat({ onOpenRoutine }: { onOpenRoutine?: () => void })
         <CardContent role="log" aria-label="Conversation" className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 sm:px-4">
           {msgs.length === 0 && (
             <div className="py-6 text-center text-sm text-muted-foreground">
-              <Bot className="mx-auto mb-2 size-8" />
+              <RobotBuddy className="mx-auto mb-3 h-32 w-32" />
               {ready ? "List rooms, edit courses or generate a schedule. Try “Set room #1 capacity to 60” with an ID from your room list." : loadFailed ? "Waiting for a connection." : "Connecting…"}
             </div>
           )}
@@ -214,6 +216,12 @@ export function AssistantChat({ onOpenRoutine }: { onOpenRoutine?: () => void })
               <div className={`min-w-0 max-w-[85%] [overflow-wrap:anywhere] space-y-3 rounded-xl px-4 py-3 ${m.role === "user" ? "bg-primary text-primary-foreground" : "border bg-background"}`}>
                 {m.role === "user" ? <p className="text-sm">{m.content}</p> : <Markdown text={m.content} />}
                 {m.result?.diagnostics && <DiagnosticsCard diag={m.result.diagnostics} />}
+                {m.result?.pending && i === msgs.length - 1 && (
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={busy} onClick={() => send("yes")}>Apply</Button>
+                    <Button size="sm" variant="outline" disabled={busy} onClick={() => send("no")}>Cancel</Button>
+                  </div>
+                )}
                 {m.result && m.result.options.length > 1 && (
                   <ComparisonTable
                     options={m.result.options}
@@ -246,7 +254,7 @@ export function AssistantChat({ onOpenRoutine }: { onOpenRoutine?: () => void })
                       onClick={() => voice.read(i, m.content)}>
                       {voice.reading === i ? <><Square /> Stop reading</> : <><Volume2 /> Read aloud</>}
                     </Button>
-                    {m.result && <span className="text-xs text-muted-foreground">{m.result.parser === "llm" ? "Claude" : "Built-in scheduling assistant"}</span>}
+                    {m.result && <span className="text-xs text-muted-foreground">{m.result.parser === "llm" ? "Claude" : m.result.parser === "local" ? "Local AI" : "Built-in scheduling assistant"}</span>}
                   </div>
                 )}
               </div>

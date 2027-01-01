@@ -26,6 +26,7 @@ else:
     os.environ["DATABASE_URL"] = TEST_URL if _reachable(TEST_URL) else "sqlite://"
 os.environ.setdefault("SOLVER_TIME_LIMIT", "3")
 os.environ["LLM_ENABLED"] = "false"  # tests exercise the deterministic parser
+os.environ["LOCAL_LLM_MODEL"] = ""  # whatever backend/.env says
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
