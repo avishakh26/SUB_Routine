@@ -78,12 +78,13 @@ export default function AssistantPage() {
       })
       .catch((e) => toast.error(e.message));
     api<{ role: "user" | "assistant"; content: string }[]>("/assistant/history?limit=20")
-      .then((h) => setMsgs(h.map((m) => ({ role: m.role, content: m.content }))))
+      .then((h) => setMsgs((current) => current.length ? current : h.map((m) => ({ role: m.role, content: m.content }))))
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
+    const list = endRef.current?.parentElement;
+    list?.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
   }, [msgs, busy]);
 
   async function send(text: string) {
@@ -108,15 +109,15 @@ export default function AssistantPage() {
   }
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-7rem)] max-w-5xl flex-col gap-3">
+    <div className="mx-auto flex h-[calc(100dvh-5.5rem)] md:h-[calc(100dvh-7.5rem)] max-w-5xl flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">AI Scheduling Assistant</h1>
           <p className="text-sm text-muted-foreground">Plain-English requests are turned into structured rules; the deterministic solver does all scheduling and validation.</p>
         </div>
-        <div className="flex items-center gap-2 text-sm">
+        <div className="flex w-full min-w-0 items-center gap-2 text-sm sm:w-auto">
           <span className="text-muted-foreground">Working on</span>
-          <NativeSelect className="w-72" value={rid ?? ""} onChange={(e) => setRid(e.target.value ? Number(e.target.value) : null)}>
+          <NativeSelect aria-label="Working routine" disabled={busy} className="flex-1 sm:w-72 sm:flex-none" value={rid ?? ""} onChange={(e) => setRid(e.target.value ? Number(e.target.value) : null)}>
             <option value="">(latest routine)</option>
             {routines.map((r) => (
               <option key={r.routine_id} value={r.routine_id}>
@@ -126,7 +127,7 @@ export default function AssistantPage() {
           </NativeSelect>
         </div>
       </div>
-      <Card className="min-h-0 flex-1">
+      <Card className="min-h-52 flex-1">
         <CardContent className="h-full space-y-4 overflow-y-auto p-4">
           {msgs.length === 0 && (
             <div className="py-6 text-center text-sm text-muted-foreground">
@@ -141,7 +142,7 @@ export default function AssistantPage() {
                   <Bot className="size-4" />
                 </div>
               )}
-              <div className={`max-w-[85%] space-y-3 rounded-xl px-4 py-3 ${m.role === "user" ? "bg-primary text-primary-foreground" : "border bg-background"}`}>
+              <div className={`min-w-0 max-w-[85%] [overflow-wrap:anywhere] space-y-3 rounded-xl px-4 py-3 ${m.role === "user" ? "bg-primary text-primary-foreground" : "border bg-background"}`}>
                 {m.role === "user" ? <p className="text-sm">{m.content}</p> : <Markdown text={m.content} />}
                 {m.result?.diagnostics && <DiagnosticsCard diag={m.result.diagnostics} />}
                 {m.result && m.result.options.length > 1 && (
@@ -202,7 +203,7 @@ export default function AssistantPage() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               send(input);
             }
@@ -211,7 +212,7 @@ export default function AssistantPage() {
           placeholder="e.g. Faculty Z is unavailable on Thursday afternoon"
           className="resize-none"
         />
-        <Button type="submit" className="h-auto" disabled={busy || !input.trim()}>
+        <Button aria-label="Send message" type="submit" className="h-auto" disabled={busy || !input.trim()}>
           <Send />
         </Button>
       </form>

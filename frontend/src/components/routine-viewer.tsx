@@ -95,7 +95,7 @@ export function RoutineViewer({
     if (view === "batch") {
       // one timetable per student group: each section, or the whole batch when it has none
       for (const g of groups) {
-        if (fBatch && String(g.batchId) !== fBatch) continue;
+        if ((fBatch && String(g.batchId) !== fBatch) || (fSem && g.semester !== fSem)) continue;
         const items = filtered.filter(g.has);
         if (!items.length && (fFaculty || fRoom || fSem)) continue;
         out.push({ key: g.key, title: g.title, subtitle: g.subtitle, rows: dayRows(items, g.key), show: { faculty: true, room: true, merged: g.sectioned } });
@@ -104,7 +104,7 @@ export function RoutineViewer({
       const rows: GridRow[] = [];
       for (const d of days)
         for (const g of groups) {
-          if (fBatch && String(g.batchId) !== fBatch) continue;
+          if ((fBatch && String(g.batchId) !== fBatch) || (fSem && g.semester !== fSem)) continue;
           rows.push({ key: `m${d}-${g.key}`, label: `${grid.day_short[String(d)]} · ${g.short}`, sublabel: g.semester, day: d, classes: filtered.filter((c) => c.day === d && g.has(c)) });
         }
       out.push({ key: "master", title: "Master routine — all batches", subtitle: detail.routine.batch_codes.join(", "), rows, show: { faculty: true, room: true } });
@@ -137,10 +137,10 @@ export function RoutineViewer({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs value={view} onValueChange={(v) => setView(v as ViewMode)}>
-          <TabsList>
+        <Tabs className="min-w-0 max-w-full print:hidden" value={view} onValueChange={(v) => setView(v as ViewMode)}>
+          <TabsList aria-label="Timetable view" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
             {(Object.keys(VIEW_LABELS) as ViewMode[]).map((v) => (
-              <TabsTrigger key={v} value={v}>
+              <TabsTrigger className="h-auto min-h-7" key={v} value={v}>
                 {VIEW_LABELS[v]}
               </TabsTrigger>
             ))}
@@ -210,7 +210,7 @@ export function RoutineViewer({
       </div>
       {sections.map((s) => (
         <section key={s.key} className="space-y-1.5 break-inside-avoid">
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-2">
             <h3 className="font-semibold">{s.title}</h3>
             {s.subtitle && <span className="text-xs text-muted-foreground">{s.subtitle}</span>}
           </div>

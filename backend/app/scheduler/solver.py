@@ -85,6 +85,7 @@ class ModelBuilder:
         assumption_groups: set[str] | None = None,
         relaxed_groups: set[str] | None = None,
         optimize: bool = True,
+        room_limit: int | None = None,
     ) -> None:
         self.p = problem
         self.g = problem.grid
@@ -96,6 +97,7 @@ class ModelBuilder:
         self.assumption_groups = assumption_groups or set()
         self.relaxed = relaxed_groups or set()
         self.optimize = optimize
+        self.room_limit = room_limit
         self.m = cp_model.CpModel()
         self.lits: dict[str, cp_model.IntVar] = {}
         self.trivially_infeasible: list[tuple[int, int]] = []
@@ -159,7 +161,7 @@ class ModelBuilder:
             cand = p.structural_starts(s)
             fx = self.fixed.get(k)
             if fx is not None:
-                cand = [(d, st) for d, st in cand if d == fx.day and st == fx.start] or [(fx.day, fx.start)]
+                cand = [(d, st) for d, st in cand if d == fx.day and st == fx.start]
             # hard group filtering / assumption implications
             implications: list[tuple[object, tuple[int, int]]] = []
             filtered = []
@@ -181,7 +183,7 @@ class ModelBuilder:
                     filtered.append((d, st))
             rooms = p.compatible_rooms(s)
             if fx is not None:
-                rooms = [r for r in rooms if r.id == fx.room_id] or [p.rooms[fx.room_id]] if fx.room_id in p.rooms else rooms
+                rooms = [r for r in rooms if r.id == fx.room_id]
             if not filtered or not rooms:
                 if self.allow_partial:
                     self.present[k] = 0
@@ -257,18 +259,28 @@ class ModelBuilder:
                 if self.allow_partial:
                     cost_terms.append(100000 * (1 - pres))
 
-        # ---- room blocks (maintenance / closed days)
+        # Closures may overlap one another. Only teaching intervals consume a room.
+        blocked: dict[tuple[int, int], set[int]] = defaultdict(set)
         for grp in groups:
             for rid, d, slots in grp.room_blocks:
-                if rid not in self.p.rooms:
+                if rid not in p.rooms:
                     continue
                 lt = self.lit(grp)
-                for a, b in _runs(slots):
-                    start = g.g(d, a)
-                    if lt is None:
-                        room_iv[rid].append(m.new_fixed_size_interval_var(start, b - a, f"blk{grp.key}{d}{a}"))
-                    else:
-                        room_iv[rid].append(m.new_optional_fixed_size_interval_var(start, b - a, lt, f"blk{grp.key}{d}{a}"))
+                if lt is None:
+                    blocked[rid, d].update(slots)
+                    continue
+                # Keep diagnostic assumptions independent even for identical windows.
+                for k, ys in self.y.items():
+                    if rid not in ys:
+                        continue
+                    length = p.session(k).length
+                    hits = [v for (day, st), v in self.x[k].items()
+                            if day == d and not slots.isdisjoint(range(st, st + length))]
+                    if hits:
+                        m.add(sum(hits) + ys[rid] <= 1).only_enforce_if(lt)
+        for (rid, d), slots in blocked.items():
+            for a, b in _runs(slots):
+                room_iv[rid].append(m.new_fixed_size_interval_var(g.g(d, a), b - a, f"blk{rid}_{d}_{a}"))
 
         for ivs in list(fac_iv.values()) + list(batch_iv.values()) + list(room_iv.values()):
             if len(ivs) > 1:
@@ -347,7 +359,7 @@ class ModelBuilder:
                 if W["w_fgap"] and len(sess) > 1:
                     cost_terms.append(W["w_fgap"] * self._gap_var(f"f{fid}", sess, d, L))
             cost_terms.append(W["w_fbal"] * fmx)
-        if W["w_rooms"] or W["w_waste"]:
+        if W["w_rooms"] or W["w_waste"] or self.room_limit is not None:
             used: dict[int, cp_model.IntVar] = {}
             for k, ys in self.y.items():
                 s = p.session(k)
@@ -360,6 +372,8 @@ class ModelBuilder:
                         waste = max(0, p.rooms[rid].capacity - size)
                         cost_terms.append(W["w_waste"] * (waste // 5) * yv)
             cost_terms.append(W["w_rooms"] * sum(used.values()))
+            if self.room_limit is not None:
+                m.add(sum(used.values()) <= self.room_limit)
         if cost_terms:
             m.minimize(sum(cost_terms))
 
@@ -405,6 +419,9 @@ class ModelBuilder:
             return SolveResult(status="INFEASIBLE", unscheduled=list(self.trivially_infeasible), wall_time=0.0)
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = time_limit or st.solver_time_limit
+        # On short runs presolve can exhaust the budget before finding a placement.
+        if self.optimize and solver.parameters.max_time_in_seconds <= 5:
+            solver.parameters.cp_model_presolve = False
         solver.parameters.num_workers = workers or st.solver_workers
         solver.parameters.random_seed = 7  # deterministic
         if self.lits:
@@ -426,7 +443,7 @@ class ModelBuilder:
                 d, stt = chosen[0]
                 rid = next(r for r, v in self.y[k].items() if solver.boolean_value(v))
                 res.placements.append(
-                    Placement(ca_id=s.ca_id, index=s.index, day=d, start=stt, length=s.length, room_id=rid, locked=k in self.fixed)
+                    Placement(ca_id=s.ca_id, index=s.index, day=d, start=stt, length=s.length, room_id=rid, locked=k in self.fixed and self.fixed[k].locked)
                 )
         elif status == cp_model.INFEASIBLE and self.lits:
             inv = {v.index: key for key, v in self.lits.items()}
@@ -453,10 +470,12 @@ def solve(
     avoid: list[list[Placement]] | None = None,
     allow_partial: bool = False,
     time_limit: float | None = None,
+    room_limit: int | None = None,
 ) -> SolveResult:
     mb = ModelBuilder(
         problem,
         weights=STRATEGIES[strategy],
+        room_limit=room_limit,
         fixed=fixed,
         hints=hints,
         avoid=avoid,

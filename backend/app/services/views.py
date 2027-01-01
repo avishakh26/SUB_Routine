@@ -110,12 +110,13 @@ def routine_detail(db: Session, routine: m.GeneratedRoutine, version: m.RoutineV
     published = db.scalar(
         select(m.PublishedRoutine).where(m.PublishedRoutine.version_id == version.id, m.PublishedRoutine.is_active.is_(True))
     )
-    batches = list(db.scalars(select(m.Batch).where(m.Batch.id.in_(routine.batch_ids or [])).order_by(m.Batch.code)))
+    scope = version.batch_ids if version.batch_ids is not None else routine.batch_ids or []
+    batches = list(db.scalars(select(m.Batch).where(m.Batch.id.in_(scope)).order_by(m.Batch.code)))
     # batches that have course assignments but are not part of this routine
     missing = list(
         db.scalars(
             select(m.Batch)
-            .where(m.Batch.id.not_in(routine.batch_ids or []), m.Batch.id.in_(select(m.CourseAssignment.batch_id)))
+            .where(m.Batch.id.not_in(scope), m.Batch.id.in_(select(m.CourseAssignment.batch_id)))
             .order_by(m.Batch.code)
         )
     )
@@ -127,7 +128,7 @@ def routine_detail(db: Session, routine: m.GeneratedRoutine, version: m.RoutineV
             "strategy_label": STRATEGIES.get(routine.strategy, {}).get("label", routine.strategy),
             "status": routine.status,
             "run_key": routine.run_key,
-            "batch_ids": routine.batch_ids,
+            "batch_ids": scope,
             "batch_codes": sorted(b.code for b in batches),
             "batches": [
                 {

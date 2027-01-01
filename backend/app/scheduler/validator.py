@@ -32,6 +32,9 @@ HARD_TYPES = {
     "CONTINUOUS_CLASSES": "Too many hours of classes in a row",
     "UNSCHEDULED": "Class not scheduled",
     "UNKNOWN_ROOM": "Unknown room",
+    "STALE_CLASS": "Class no longer matches its batch or calendar",
+    "UNKNOWN_SESSION": "Class no longer matches an assignment",
+    "SESSION_DURATION": "Incorrect meeting duration",
 }
 
 
@@ -84,7 +87,13 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
         seen.add(dedupe)
         out.append(c)
 
-    known = [p for p in placements if p.key in problem._by_key]
+    known = []
+    for p in placements:
+        if p.key not in problem._by_key:
+            add(Conflict("UNKNOWN_SESSION", "This class no longer matches an active assignment. Regenerate the routine.",
+                         classes=[ckey(p.key)]), ("UNKNOWN_SESSION", p.key))
+        else:
+            known.append(p)
     group_by_key = defaultdict(list)
     for p in known:
         group_by_key[p.key].append(p)
@@ -193,6 +202,9 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
         if not frags:
             add(Conflict("UNSCHEDULED", f"Meeting {s.index + 1} of {lbl} is not scheduled.", **base), ("UN", s.key))
             continue
+        if sum(p.length for p in frags) != s.length:
+            add(Conflict("SESSION_DURATION", f"Meeting {s.index + 1} of {lbl} requires {s.length * g.slot_minutes} minutes.",
+                         **base), ("DURATION", s.key))
         if len(frags) > 1:
             contiguous = all(
                 frags[i].day == frags[i + 1].day
@@ -247,7 +259,8 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
             for d in g.working_days:
                 if fac_day.get((fid, d), 0) > cap:
                     add(
-                        Conflict(grp.kind, f"{problem.faculty[fid].name} teaches {hrs(fac_day[(fid, d)]):g}h on {DAY_NAMES[d]} (cap {hrs(cap):g}h).", day=d, faculty_ids=[fid]),
+                        Conflict(grp.kind, f"{problem.faculty[fid].name} teaches {hrs(fac_day[(fid, d)]):g}h on {DAY_NAMES[d]} (cap {hrs(cap):g}h).", day=d, faculty_ids=[fid],
+                                 classes=[ckey(p.key) for p in known if p.day == d and problem.session(p.key).faculty_id == fid]),
                         (grp.key, d),
                     )
         if grp.batch_daily_cap:
@@ -256,7 +269,8 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
                 for d in g.working_days:
                     if batch_day.get((gk, d), 0) > cap:
                         add(
-                            Conflict(grp.kind, f"{problem.group_label(gk)} has {hrs(batch_day[(gk, d)]):g}h on {DAY_NAMES[d]} (cap {hrs(cap):g}h).", day=d, batch_ids=[bid]),
+                            Conflict(grp.kind, f"{problem.group_label(gk)} has {hrs(batch_day[(gk, d)]):g}h on {DAY_NAMES[d]} (cap {hrs(cap):g}h).", day=d, batch_ids=[bid],
+                                     classes=[ckey(p.key) for p in known if p.day == d and gk in problem.session(p.key).groups]),
                             (grp.key, gk, d),
                         )
         if grp.distinct_days_ca is not None:
@@ -278,7 +292,8 @@ def validate(problem: Problem, placements: list[Placement]) -> list[Conflict]:
     for fid, total in fac_week.items():
         f = problem.faculty[fid]
         if total > f.max_week_slots:
-            add(Conflict("FACULTY_WEEKLY_LIMIT", f"{f.name} teaches {hrs(total):g}h per week (cap {hrs(f.max_week_slots):g}h).", faculty_ids=[fid]), ("FW", fid))
+            add(Conflict("FACULTY_WEEKLY_LIMIT", f"{f.name} teaches {hrs(total):g}h per week (cap {hrs(f.max_week_slots):g}h).", faculty_ids=[fid],
+                         classes=[ckey(p.key) for p in known if problem.session(p.key).faculty_id == fid]), ("FW", fid))
     # ------------------------------------------------------------ continuous classes + rest
     if any(grp.continuous_limit for grp in problem.groups):
         L, R = g.max_continuous_slots, g.min_rest_slots

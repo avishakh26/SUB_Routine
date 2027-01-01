@@ -40,13 +40,18 @@ RESOURCES = [
 
 
 @pytest.mark.parametrize("resource", RESOURCES)
-def test_add_and_edit(client, admin, payloads, resource):
+def test_resource_lifecycle(client, admin, payloads, resource):
     body = payloads[resource]
     r = client.post(f"/api/{resource}", json=body, headers=admin)
     assert r.status_code == 201, r.text
     created = r.json()
     r = client.put(f"/api/{resource}/{created['id']}", json={**created, **body}, headers=admin)
     assert r.status_code == 200, r.text
+    url = f"/api/{resource}/{created['id']}"
+    assert client.get(url, headers=admin).json() == r.json()
+    assert client.delete(url, headers=admin).status_code == 204
+    assert client.get(url, headers=admin).status_code == 404
+    assert client.delete(url, headers=admin).status_code == 404
 
 
 @pytest.mark.parametrize(

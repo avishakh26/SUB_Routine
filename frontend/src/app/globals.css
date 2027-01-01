@@ -194,3 +194,24 @@
     @apply font-sans;
   }
 }
+@media print {
+  @page {
+    size: landscape;
+  }
+
+  .timetable-grid {
+    --day-width: 5rem;
+    print-color-adjust: exact;
+  }
+
+  .timetable-grid :is(button, span, .grid > div) {
+    font-size: 7pt;
+    padding-inline: 1pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .timetable-grid button svg {
+    display: none;
+  }
+}

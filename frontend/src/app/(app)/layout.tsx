@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { useEffect, useState } from "react";
 import {
   Bot,
   BookOpen,
@@ -62,9 +63,25 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const close = () => setOpen(false);
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, [open]);
+
+  if (loading || !user) {
+    return (
+      <div role="status" className="flex min-h-dvh items-center justify-center text-muted-foreground">
+        <Loader2 className="mr-2 animate-spin" /> Loading…
+      </div>
+    );
+  }
+
   // pages hidden from the menu for this role must not open from a typed address either
   const needed = NAV.flatMap((s) => s.items).find((i) => i.role && pathname.startsWith(i.href))?.role;
-  const allowed = !needed || !user || can(needed); // while signing in, render: the loading overlay covers it
+  const allowed = !needed || can(needed);
 
   const nav = (
     <nav className="space-y-3.5">
@@ -79,6 +96,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                 <Link
                   key={i.href}
                   href={i.href}
+                  aria-current={active ? "page" : undefined}
                   onClick={() => setOpen(false)}
                   className={cn(
                     "flex items-center gap-2.5 rounded-full px-2.5 py-1.5 text-[13px] text-sidebar-foreground transition-colors hover:bg-secondary",
@@ -95,41 +113,42 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     </nav>
   );
 
-  return (
-    <div className="flex min-h-screen">
-      {(loading || !user) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background text-muted-foreground">
-          <Loader2 className="mr-2 animate-spin" /> Loading…
-        </div>
-      )}
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-40 w-56 shrink-0 overflow-y-auto border-r bg-sidebar p-3 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 print:hidden",
-          open ? "translate-x-0" : "-translate-x-full",
-        )}
-      >
-        <div className="mb-5 flex items-center gap-2 px-1">
+  const sidebar = (
+    <>
+        <div className="mb-5 flex items-center gap-2 px-1 max-lg:pr-7">
           {/* only the crest of the university logo; the full lockup is too wide for the sidebar */}
           <svg viewBox="12 14 222 254" role="img" aria-label="Stamford University Bangladesh" className="h-10 w-9 shrink-0 rounded-lg bg-[#262163]">
             <image href="/stamford-logo.svg" width="731" height="282" />
           </svg>
           <div className="min-w-0 leading-tight">
-            <p className="text-[13px] font-semibold whitespace-nowrap">Routine Committee</p>
+            <p className="text-[13px] font-semibold lg:whitespace-nowrap">Routine Committee</p>
             <p className="truncate text-[11px] text-muted-foreground">Stamford University</p>
           </div>
         </div>
         {nav}
+    </>
+  );
+
+  return (
+    <div className="flex min-h-screen">
+      <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 overflow-y-auto border-r bg-sidebar p-3 lg:block print:hidden">
+        {sidebar}
       </aside>
-      {open && <div className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setOpen(false)} />}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/95 px-4 md:px-8 backdrop-blur print:hidden">
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
-            <Menu />
-          </Button>
+          <Sheet open={open} onOpenChange={setOpen}>
+            <SheetTrigger render={<Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open menu" />}>
+              <Menu />
+            </SheetTrigger>
+            <SheetContent side="left" className="gap-0 overflow-y-auto bg-sidebar p-3 sm:max-w-xs">
+              <SheetTitle className="sr-only">Navigation</SheetTitle>
+              {sidebar}
+            </SheetContent>
+          </Sheet>
           <div className="flex-1" />
-          <div className="text-right text-sm leading-tight">
-            <p className="font-medium">{user?.full_name}</p>
-            <p className="text-xs text-muted-foreground">{user?.email}</p>
+          <div className="min-w-0 text-right text-sm leading-tight">
+            <p className="truncate font-medium" title={user.full_name}>{user.full_name}</p>
+            <p className="truncate text-xs text-muted-foreground" title={user.email}>{user.email}</p>
           </div>
           <Badge variant="secondary" className="capitalize">
             {user?.role}
@@ -138,7 +157,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <LogOut />
           </Button>
         </header>
-        <main className="min-w-0 flex-1 p-4 md:p-8">
+        <main className="min-w-0 flex-1 p-4 md:p-8 print:p-0">
           {allowed ? children : <p className="text-sm text-muted-foreground">Your account does not have access to this page.</p>}
         </main>
       </div>

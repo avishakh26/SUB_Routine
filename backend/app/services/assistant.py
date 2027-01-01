@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from .. import models as m
 from ..config import get_settings
+from ..schemas import constraint_error
 from ..scheduler.builder import current_session
 from ..scheduler.problem import DAY_NAMES, to_hhmm, to_min
 from ..scheduler.solver import STRATEGIES
@@ -125,11 +126,13 @@ def parse_time(text: str | None) -> str | None:
     if not mt:
         return None
     h, mi, ap = int(mt.group(1)), int(mt.group(2) or 0), mt.group(3)
+    if ap and not 1 <= h <= 12:
+        return None
     if ap == "pm" and h < 12:
         h += 12
     if ap == "am" and h == 12:
         h = 0
-    if ap is None and 1 <= h <= 6:  # "after 3" in a working-day context → 15:00
+    if ap is None and not t.startswith("0") and 1 <= h <= 6:  # "after 3" in a working-day context → 15:00
         h += 12
     if h > 23 or mi > 59:
         return None
@@ -400,7 +403,11 @@ class Assistant:
         self.uid = user.id if user else None
         self.cat = Catalog(db)
         self.sess = current_session(db)
-        self.routine = db.get(m.GeneratedRoutine, routine_id) if routine_id else None
+        self.routine = db.get(m.GeneratedRoutine, routine_id) if routine_id is not None else None
+        if routine_id is not None and self.routine is None:
+            raise rs.RoutineError("Routine not found", 404)
+        if self.routine is not None:
+            self.sess = db.get(m.AcademicSession, self.routine.academic_session_id)
         self.time_limit = time_limit
         self.result: dict = {"actions": [], "routine_id": routine_id, "version_id": None, "options": [], "diagnostics": None, "constraints": []}
 
@@ -450,6 +457,11 @@ class Assistant:
 
     # ---------------------------------------------------------------- dispatch
     def _dispatch(self, a: dict):
+        if a.get("day") and parse_day(a["day"]) is None:
+            raise rs.RoutineError("Unknown day. Please use a weekday name.", 422)
+        for field in ("start", "end", "time"):
+            if a.get(field) and parse_time(a[field]) is None:
+                raise rs.RoutineError("That is not a valid time. Use HH:MM or a time such as 3 PM.", 422)
         t = a["type"]
         if t == "generate":
             return self._generate(a), False, set(), set()
@@ -558,6 +570,8 @@ class Assistant:
 
     def _avoid(self, a: dict, day):
         b = self.cat.batch(a["batches"][0]) if a.get("batches") else None
+        if a.get("batches") and b is None:
+            raise rs.RoutineError("Unknown batch. Check the batch code.", 422)
         ca = self.cat.assignment(a.get("course"), b)
         if not ca or day is None:
             return "⚠️ Please name the course, batch and day.", False, set(), set()
@@ -566,6 +580,9 @@ class Assistant:
         return f"📌 Added rule #{c.id}: {c.description}.", True, set(), {ca.batch_id}
 
     def _constraint(self, kind: str, params: dict, desc: str) -> m.SchedulingConstraint:
+        error = constraint_error(kind, params)
+        if error:
+            raise rs.RoutineError(error, 422)
         c = m.SchedulingConstraint(academic_session_id=self.sess.id, ctype=kind, params=params, description=desc, source="assistant")
         self.db.add(c)
         return c
@@ -629,6 +646,8 @@ class Assistant:
 
     def _move(self, a: dict) -> str:
         b = self.cat.batch(a["batches"][0]) if a.get("batches") else None
+        if a.get("batches") and b is None:
+            raise rs.RoutineError("Unknown batch. Check the batch code.", 422)
         ca = self.cat.assignment(a.get("course"), b)
         day = parse_day(a.get("day"))
         if ca is None:
@@ -638,16 +657,17 @@ class Assistant:
         start = parse_time(a.get("start")) if a.get("start") else None
         r = self._target_routine()
         label = f"{ca.course.code} {ca.course.name} ({ca.batch.code})"
+        if r is not None:
+            v = rs.latest_version(r)
+            cls = next((x for x in v.classes if x.course_assignment_id == ca.id and x.session_index == 0), None)
+            if cls is None:
+                return f"⚠️ {label} is not part of routine \"{r.name}\"."
         # Persist the wish as a rule so future regenerations keep it.
         c = self._constraint("pin_course_day", {"course_assignment_id": ca.id, "day": day, "start": start, "session_index": 0}, f"{label} on {DAY_NAMES[day]}" + (f" from {start}" if start else ""))
         self.db.flush()
         self.result["constraints"].append({"id": c.id, "description": c.description})
         if r is None:
             return f"📌 Saved: {label} will be placed on {DAY_NAMES[day]} in the next generated routine."
-        v = rs.latest_version(r)
-        cls = next((x for x in v.classes if x.course_assignment_id == ca.id and x.session_index == 0), None)
-        if cls is None:
-            return f"⚠️ {label} is not part of routine \"{r.name}\"."
         # 1) direct move into a free, valid slot on that day (no other class moves)
         problem = rs.problem_for(self.db, r, v)
         options = [o for o in rs.suggest_slots(problem, rs.placements_of(v), (ca.id, 0), limit=200) if o["day"] == day]

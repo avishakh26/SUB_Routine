@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Bot, BookOpen, Building2, CalendarCheck2, CheckCircle2, GraduationCap, ListChecks, Loader2, Sparkles, TriangleAlert, Users } from "lucide-react";
-import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { rememberRoutine } from "@/lib/store";
 import { DAY_SHORT, type Metrics } from "@/lib/types";
@@ -24,12 +23,14 @@ type Dash = {
 
 export default function Dashboard() {
   const { user, can } = useAuth();
+  const [error, setError] = useState("");
   const [d, setD] = useState<Dash | null>(null);
 
   useEffect(() => {
-    api<Dash>("/dashboard").then(setD).catch((e) => toast.error(e.message));
+    api<Dash>("/dashboard").then(setD).catch((e) => setError(e.message));
   }, []);
 
+  if (error) return <p role="alert" className="text-destructive">{error}</p>;
   if (!d)
     return (
       <div className="flex items-center justify-center p-10 text-muted-foreground">
@@ -51,7 +52,7 @@ export default function Dashboard() {
   return (
     <div className="mx-auto max-w-6xl space-y-8 pb-8">
       <div className="relative flex flex-col items-center gap-6 overflow-hidden rounded-3xl border bg-[radial-gradient(120%_140%_at_0%_0%,rgb(108_31_190/0.45),transparent_60%),radial-gradient(90%_120%_at_100%_100%,rgb(245_88_170/0.18),transparent_60%)] px-6 py-12 text-center">
-        <div className="space-y-3">
+        <div className="max-w-full space-y-3 [overflow-wrap:anywhere]">
           <h1 className="text-3xl font-medium tracking-tight md:text-4xl">
             Welcome, <span className="text-gradient font-semibold">{user?.full_name.split(" ")[0]}</span>
           </h1>
@@ -62,16 +63,12 @@ export default function Dashboard() {
         </div>
         {can("committee") && (
           <div className="flex flex-wrap justify-center gap-3">
-            <Link href="/assistant">
-              <Button variant="outline" className="h-11 px-5">
-                <Bot /> Ask the assistant
-              </Button>
-            </Link>
-            <Link href="/generate">
-              <Button className="h-11 px-5">
-                <Sparkles /> Generate routines
-              </Button>
-            </Link>
+            <Button nativeButton={false} render={<Link href="/assistant" />} variant="outline" className="h-11 px-5">
+              <Bot /> Ask the assistant
+            </Button>
+            <Button nativeButton={false} render={<Link href="/generate" />} className="h-11 px-5">
+              <Sparkles /> Generate routines
+            </Button>
           </div>
         )}
       </div>
@@ -123,11 +120,9 @@ export default function Dashboard() {
                 <p className="mb-1 text-sm font-medium">Classes per day</p>
                 <Bars data={pm.daily_distribution} />
               </div>
-              <Link href="/published">
-                <Button variant="outline" size="sm">
-                  View published routine
-                </Button>
-              </Link>
+              <Button nativeButton={false} render={<Link href="/published" />} variant="outline" size="sm">
+                View published routine
+              </Button>
             </CardContent>
           )}
         </Card>

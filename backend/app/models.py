@@ -282,6 +282,7 @@ class RoutineVersion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     routine_id: Mapped[int] = mapped_column(ForeignKey("generated_routines.id", ondelete="CASCADE"), index=True)
     version_no: Mapped[int] = mapped_column(Integer)
+    batch_ids: Mapped[list | None] = mapped_column(JSON)
     note: Mapped[str | None] = mapped_column(Text)
     solver_status: Mapped[str] = mapped_column(String(30), default="")
     objective: Mapped[float | None] = mapped_column(Float)

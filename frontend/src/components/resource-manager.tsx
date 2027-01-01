@@ -74,6 +74,7 @@ export function ResourceManager({
   onChanged?: () => void;
 }) {
   const { can } = useAuth();
+  const [error, setError] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
   const [lookups, setLookups] = useState<Record<string, Row[]>>({});
   const [editing, setEditing] = useState<Row | null>(null);
@@ -91,6 +92,7 @@ export function ResourceManager({
   const load = useCallback(
     () =>
       fetchAll().then((d) => {
+        setError("");
         setRows(d.rows);
         setLookups(d.lookups);
       }),
@@ -102,10 +104,11 @@ export function ResourceManager({
     fetchAll()
       .then((d) => {
         if (!alive) return;
+        setError("");
         setRows(d.rows);
         setLookups(d.lookups);
       })
-      .catch((e) => toast.error(e.message));
+      .catch((e) => { if (alive) setError(e.message); });
     return () => {
       alive = false;
     };
@@ -152,7 +155,7 @@ export function ResourceManager({
 
   async function save() {
     const missing = formFields.filter((f) => {
-      if (!f.required || f.type === "checkbox" || f.type === "days") return false;
+      if (!f.required || f.type === "checkbox") return false;
       const v = form[f.name];
       return v === null || v === undefined || String(v).trim() === "";
     });
@@ -214,7 +217,13 @@ export function ResourceManager({
     }
   }
 
-  const visible = (rows ?? []).filter((r) => !q || JSON.stringify(r).toLowerCase().includes(q.toLowerCase()));
+  const visible = (rows ?? []).filter((r) => !q || fields.some((f) => {
+    if (f.hideInTable) return false;
+    const label = display(f, r);
+    return [r[f.name], typeof label === "string" ? label : ""].some((v) =>
+      v != null && String(typeof v === "object" ? JSON.stringify(v) : v).toLowerCase().includes(q.trim().toLowerCase()),
+    );
+  }));
   const tableFields = fields.filter((f) => !f.hideInTable);
   const writable = can(writeRole);
 
@@ -225,10 +234,10 @@ export function ResourceManager({
           <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
           {description && <p className="text-sm text-muted-foreground">{description}</p>}
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
+        <div className="flex max-w-full items-center gap-2">
+          <div className="relative min-w-0">
             <Search className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
-            <Input placeholder="Search…" className="w-56 pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input aria-label={`Search ${title}`} placeholder="Search…" className="w-56 max-w-full pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {writable && (
             <Button onClick={() => openForm(null)}>
@@ -240,7 +249,7 @@ export function ResourceManager({
       {extra}
       <Card>
         <CardContent className="p-0">
-          {rows === null ? (
+          {error ? <p role="alert" className="p-4 text-destructive">{error}</p> : rows === null ? (
             <div className="flex items-center justify-center p-10 text-muted-foreground">
               <Loader2 className="mr-2 animate-spin" /> Loading…
             </div>
@@ -257,8 +266,8 @@ export function ResourceManager({
               <TableBody>
                 {visible.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={tableFields.length + 1} className="py-8 text-center text-muted-foreground">
-                      Nothing here yet.
+                    <TableCell colSpan={tableFields.length + Number(writable)} className="py-8 text-center text-muted-foreground">
+                      {q.trim() ? "No matching records." : "Nothing here yet."}
                     </TableCell>
                   </TableRow>
                 )}
@@ -293,7 +302,7 @@ export function ResourceManager({
             <DialogTitle>{editing?.id ? "Edit" : "Add"} {singular(title).toLowerCase()}</DialogTitle>
             <DialogDescription>Fields marked * are required.</DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3">
+          <div className="grid grid-cols-1 gap-3">
             {formFields.map((f) => (
               <FieldInput key={f.name} field={f} value={form[f.name]} options={f.type === "select" || f.type === "multiselect" ? optionsFor(f, form) : undefined} onChange={(v) => setForm((s) => ({ ...s, [f.name]: v }))} />
             ))}
@@ -346,7 +355,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
                 type="button"
                 aria-pressed={on}
                 onClick={() => onChange(on ? sel.filter((x) => x !== String(o.value)) : [...sel, String(o.value)])}
-                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-white" : "bg-background"}`}
+                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
               >
                 {o.label}
               </button>
@@ -375,8 +384,9 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
               <button
                 key={d}
                 type="button"
+                aria-pressed={on}
                 onClick={() => onChange(on ? sel.filter((x) => x !== d) : [...sel, d])}
-                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-white" : "bg-background"}`}
+                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
               >
                 {DAY_SHORT[d]}
               </button>

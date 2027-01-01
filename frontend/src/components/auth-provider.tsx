@@ -24,15 +24,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const req = getToken() ? api<User>("/auth/me") : Promise.reject(new Error("not signed in"));
+    let active = true;
     req
-      .then(setUser)
+      .then((account) => { if (active) setUser(account); })
       .catch(() => {
-        setToken(null);
-        if (pathname !== "/login") router.replace("/login");
+        if (active) setToken(null);
       })
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!loading && !user && pathname !== "/login") router.replace("/login");
+  }, [loading, user, pathname, router]);
 
   const login = useCallback(
     async (email: string, password: string) => {

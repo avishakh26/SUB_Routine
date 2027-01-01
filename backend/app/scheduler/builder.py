@@ -61,6 +61,26 @@ def _windows_to_cells(grid: Grid, rows) -> dict[int, set[int]]:
     return out
 
 
+def _available_cells(grid: Grid, rows) -> dict[int, set[int]]:
+    """Only allow complete slots, including those covered by adjacent windows."""
+    windows: dict[int, list[list[int]]] = defaultdict(list)
+    for row in sorted(rows, key=lambda r: r.start_time):
+        day = windows[row.day]
+        start, end = to_min(row.start_time), to_min(row.end_time)
+        if day and start <= day[-1][1]:
+            day[-1][1] = max(day[-1][1], end)
+        else:
+            day.append([start, end])
+    return {
+        day: {
+            slot for slot in range(grid.slots_per_day)
+            if any(lo <= grid.day_start + slot * grid.slot_minutes
+                   and grid.day_start + (slot + 1) * grid.slot_minutes <= hi for lo, hi in spans)
+        }
+        for day, spans in windows.items()
+    }
+
+
 def build_problem(
     db: Session,
     sess: m.AcademicSession,
@@ -136,9 +156,9 @@ def build_problem(
             id=f.id,
             code=f.code,
             name=f.name,
-            max_day_slots=int(round(f.max_hours_per_day * 60 / grid.slot_minutes)),
-            max_week_slots=int(round(f.max_hours_per_week * 60 / grid.slot_minutes)),
-            allowed=_windows_to_cells(grid, allowed_rows) if allowed_rows else None,
+            max_day_slots=int(f.max_hours_per_day * 60 / grid.slot_minutes),
+            max_week_slots=int(f.max_hours_per_week * 60 / grid.slot_minutes),
+            allowed=_available_cells(grid, allowed_rows) if allowed_rows else None,
             unavailable=_windows_to_cells(grid, [r for r in rows if r.kind == "unavailable"]),
             pref_days=pref.get("days"),
             pref_slots=grid.range_slots(pref.get("start"), pref.get("end"))
@@ -306,7 +326,7 @@ def build_groups(problem: Problem, constraints: list, room_avail: list | None = 
             if ct == "batch_no_class_after":
                 rng = set(range(grid.slot_of(p["time"]), grid.slots_per_day))
             else:
-                rng = set(range(0, grid.slot_of(p["time"])))
+                rng = set(range(0, grid.slot_of(p["time"], ceil=True)))
             cells = {(d, s) for d in days for s in rng}
             groups.append(Group(key, "BATCH_TIME_RESTRICTION", desc, fix, forbidden={s.key: cells for s in by_batch.get(bid, [])}))
         elif ct == "batch_day_off":
@@ -325,7 +345,7 @@ def build_groups(problem: Problem, constraints: list, room_avail: list | None = 
                 keys = keys[:1]  # pin the first meeting; others stay free
             g = Group(key, "PINNED_DAY_VIOLATION", desc, fix, allowed_days={k: {p["day"]} for k in keys})
             if p.get("start"):
-                st = grid.slot_of(p["start"])
+                st = grid.slot_of(p["start"], ceil=True)
                 g.forbidden = {
                     k: {(d, s) for d in all_days for s in range(grid.slots_per_day) if s < st}
                     for k in keys
@@ -356,7 +376,7 @@ def build_groups(problem: Problem, constraints: list, room_avail: list | None = 
             if bid not in problem.batches:
                 continue
             groups.append(
-                Group(key, "BATCH_DAILY_LIMIT", desc, fix, batch_daily_cap=(bid, int(round(float(p["hours"]) * 60 / grid.slot_minutes))))
+                Group(key, "BATCH_DAILY_LIMIT", desc, fix, batch_daily_cap=(bid, int(float(p["hours"]) * 60 / grid.slot_minutes)))
             )
     # ---- continuous classes: at most N hours in a row, then a rest
     if grid.min_rest_slots > 0:

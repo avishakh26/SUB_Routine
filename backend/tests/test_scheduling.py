@@ -168,6 +168,10 @@ def test_07_course_missing_weekly_hours(db, solved):
     assert "UNSCHEDULED" in types(conflicts)
     # every course in the solver output meets its exact weekly hours
     assert not {"WEEKLY_HOURS_MISMATCH", "UNSCHEDULED"} & types(validate(p, pls))
+    # Keeping the weekly total cannot compensate for two incorrect meeting lengths.
+    p_of(pls, (db_.id, 0)).length -= 1
+    p_of(pls, (db_.id, 1)).length += 1
+    assert types(validate(p, pls)) >= {"SESSION_DURATION"}
 
 
 # ============================================================================ 8
@@ -357,6 +361,11 @@ def test_15_export_import_roundtrip(db, client, admin):
     assert res.status_code == 200
     bundle = res.json()
     assert bundle["format"] == "routine-bundle/v1" and len(bundle["classes"]) == len(v.classes)
+    for change in ({"session": 999}, {"batch": []}, {"faculty": "missing"}, {"end": "00:00"}, {"start": "08:01"}):
+        bad = {**bundle, "classes": [{**bundle["classes"][0], **change}]}
+        rejected = client.post("/api/routines/import", headers=admin,
+                               files={"file": ("bad.json", json.dumps(bad))})
+        assert rejected.status_code in (400, 422), rejected.text
     up = client.post("/api/routines/import", files={"file": ("routine.json", json.dumps(bundle), "application/json")}, headers=admin)
     assert up.status_code == 200, up.text
     data = up.json()
@@ -439,6 +448,28 @@ def test_18_publish_requires_full_validation(db, client, admin):
     assert ok.status_code == 200, ok.text
     pub = client.get("/api/routines/published", headers=admin).json()
     assert pub["routine_id"] == r.id and pub["version"]["is_valid"]
+
+
+def test_generation_timeout_is_inconclusive(db, monkeypatch):
+    from app.scheduler.solver import SolveResult
+
+    monkeypatch.setattr(rs, "solve", lambda *args, **kwargs: SolveResult(status="UNKNOWN"))
+    result = rs.generate_options(db, user_id=None, strategies=["balanced"])
+    assert not result["options"]
+    assert result["diagnostics"]["issues"][0]["code"] == "TIMEOUT"
+
+
+def test_removed_session_blocks_publish_and_edit(db, client, admin):
+    routine, version = generate_one(db)
+    cls = next(c for c in version.classes if c.session_index > 0)
+    db.get(m.CourseAssignment, cls.course_assignment_id).sessions_per_week = 1
+    db.commit()
+    url = f"/api/routines/{routine.id}"
+    result = client.post(f"{url}/publish", headers=admin, json={})
+    assert result.status_code == 409
+    assert any(c["type"] == "UNKNOWN_SESSION" for c in result.json()["conflicts"])
+    edit = client.post(f"{url}/edit", headers=admin, json={"class_id": cls.id, "day": 1})
+    assert edit.status_code == 409, edit.text
 
 
 def test_19_rbac(client):

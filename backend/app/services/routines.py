@@ -13,7 +13,7 @@ from ..scheduler.diagnostics import explain_infeasibility, static_checks
 from ..scheduler.metrics import compute_metrics
 from ..scheduler.problem import DAY_NAMES, Placement, Problem, room_type_ok
 from ..scheduler.solver import STRATEGIES, solve
-from ..scheduler.validator import ckey, validate
+from ..scheduler.validator import Conflict, ckey, validate
 
 
 class RoutineError(Exception):
@@ -42,7 +42,8 @@ def faculty_overrides_of(db: Session, version: m.RoutineVersion) -> dict[tuple[i
 
 def problem_for(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersion | None = None, extra_batches: list[int] | None = None) -> Problem:
     sess = db.get(m.AcademicSession, routine.academic_session_id)
-    batch_ids = sorted(set(routine.batch_ids or []) | set(extra_batches or []))
+    scope = version.batch_ids if version is not None and version.batch_ids is not None else routine.batch_ids
+    batch_ids = sorted(set(scope or []) | set(extra_batches or []))
     overrides = faculty_overrides_of(db, version) if version is not None else None
     return build_problem(db, sess, batch_ids or None, faculty_overrides=overrides)
 
@@ -51,6 +52,11 @@ def latest_version(routine: m.GeneratedRoutine) -> m.RoutineVersion:
     if not routine.versions:
         raise RoutineError("Routine has no versions", 404)
     return max(routine.versions, key=lambda v: v.version_no)
+
+
+def _check_sessions(problem: Problem, placements: list[Placement]) -> None:
+    if any(p.key not in problem._by_key for p in placements):
+        raise RoutineError("Course assignments have changed. Regenerate the routine first.", 409)
 
 
 def save_version(
@@ -65,12 +71,14 @@ def save_version(
     objective: float | None = None,
     faculty_overrides: dict[tuple[int, int], int] | None = None,
 ) -> m.RoutineVersion:
+    _check_sessions(problem, placements)
     conflicts = validate(problem, placements)
     metrics = compute_metrics(problem, placements, conflicts)
     next_no = 1 + max((v.version_no for v in routine.versions), default=0)
     v = m.RoutineVersion(
         routine=routine,
         version_no=next_no,
+        batch_ids=list(problem.batches),
         note=note,
         solver_status=solver_status,
         objective=objective,
@@ -105,6 +113,15 @@ def save_version(
 
 
 # ============================================================================ generation
+def _check_batches(db: Session, ids: list[int]) -> list[int]:
+    if not ids:
+        raise RoutineError("Select at least one batch.", 422)
+    existing = set(db.scalars(select(m.Batch.id).where(m.Batch.id.in_(ids))))
+    if set(ids) - existing:
+        raise RoutineError("One or more selected batches no longer exist.", 422)
+    return list(dict.fromkeys(ids))
+
+
 def generate_options(
     db: Session,
     *,
@@ -117,7 +134,10 @@ def generate_options(
     sess = current_session(db)
     if batch_ids is None:
         batch_ids = [b.id for b in db.scalars(select(m.Batch).order_by(m.Batch.code))]
-    strategies = strategies or list(STRATEGIES)
+    batch_ids = _check_batches(db, batch_ids)
+    if strategies == []:
+        raise RoutineError("Select at least one strategy.", 422)
+    strategies = list(dict.fromkeys(strategies or STRATEGIES))
     unknown = [s for s in strategies if s not in STRATEGIES]
     if unknown:
         raise RoutineError(f"Unknown strategy: {', '.join(unknown)}")
@@ -133,25 +153,42 @@ def generate_options(
     solved = []  # solve everything before writing, so no database lock is held while the solver runs
     previous: list[list[Placement]] = []
     diag = None
-    for strat in strategies:
-        res = solve(problem, strat, avoid=previous, time_limit=time_limit)
+    # Establish the comparison baseline even if the request lists it last.
+    balanced_rooms = None
+    for strat in sorted(strategies, key=lambda s: s != "balanced"):
+        limit = balanced_rooms if strat == "max_room_util" else None
+        res = solve(problem, strat, avoid=previous, time_limit=time_limit, room_limit=limit)
         if not res.ok and previous:
-            res = solve(problem, strat, time_limit=time_limit)  # diversity too strict → drop it
+            res = solve(problem, strat, time_limit=time_limit, room_limit=limit)  # diversity too strict → drop it
+        if res.status == "UNKNOWN":
+            diag = _timeout_diagnostics()
+            break
         if not res.ok:
             diag = explain_infeasibility(problem)
             best = solve(problem, strat, allow_partial=True, time_limit=time_limit)
             if best.ok and best.placements:
                 solved.append((strat, best, " (best effort – INVALID)", "Best-effort partial routine: not all classes could be placed", None))
             break
+        if strat == "balanced":
+            balanced_rooms = len({p.room_id for p in res.placements})
         previous.append(res.placements)
         solved.append((strat, res, "", f"Generated ({STRATEGIES[strat]['label']})", res.objective))
     options = []
-    for strat, res, suffix, note, objective in solved:
+    for strat, res, suffix, note, objective in sorted(solved, key=lambda item: strategies.index(item[0])):
         routine = _new_routine(db, sess, run_key, strat, batch_ids, user_id, name_prefix, suffix=suffix)
         v = save_version(db, routine, problem, res.placements, note=note, user_id=user_id, solver_status=res.status, objective=objective)
         options.append(_summary(routine, v))
     db.commit()
     return {"run_key": run_key, "options": options, "feasible": diag is None, "diagnostics": diag}
+
+
+def _timeout_diagnostics() -> dict:
+    return {
+        "summary": "The solver ran out of time before completing the requested search.",
+        "issues": [{"code": "TIMEOUT", "bottleneck": "Search time limit reached.",
+                    "fixes": ["Increase the time limit and try again."]}],
+        "core": [],
+    }
 
 
 def _new_routine(db, sess, run_key, strat, batch_ids, user_id, prefix, suffix="") -> m.GeneratedRoutine:
@@ -206,8 +243,10 @@ def regenerate(
     """
     base = latest_version(routine)
     if add_batch_ids:
-        routine.batch_ids = sorted(set(routine.batch_ids or []) | set(add_batch_ids))
-    problem = problem_for(db, routine)
+        _check_batches(db, add_batch_ids)
+    problem = problem_for(db, routine, base, extra_batches=add_batch_ids)
+    if not problem.sessions:
+        raise RoutineError("There are no remaining course assignments to schedule.", 409)
     base_pl = [p for p in placements_of(base) if p.key in problem._by_key]
     hints = {p.key: p for p in base_pl}
     conflicts = validate(problem, base_pl)
@@ -228,15 +267,18 @@ def regenerate(
         fixed = {p.key: p for p in base_pl if p.ca_id not in touched_ca}
         res = solve(problem, routine.strategy, fixed=fixed, hints=hints, time_limit=time_limit)
         if not res.ok:
-            used_mode = "full (partial was impossible)"
+            used_mode = "full (partial timed out)" if res.status == "UNKNOWN" else "full (partial was impossible)"
             res = None
     if res is None:
         res = solve(problem, routine.strategy, hints=hints, time_limit=time_limit)
     if not res.ok:
-        diag = explain_infeasibility(problem)
+        diag = _timeout_diagnostics() if res.status == "UNKNOWN" else explain_infeasibility(problem)
         return {"ok": False, "diagnostics": diag, "version": None}
     moved = sum(1 for p in res.placements if p.key in hints and (hints[p.key].day, hints[p.key].start, hints[p.key].room_id) != (p.day, p.start, p.room_id))
     added = sum(1 for p in res.placements if p.key not in hints)
+    if add_batch_ids:
+        _snapshot_scope(routine)
+        routine.batch_ids = sorted(problem.batches)
     v = save_version(
         db,
         routine,
@@ -258,6 +300,7 @@ class EditResult:
     overrides: dict
     target: tuple[int, int]
     problem: Problem
+    changed: Placement
 
 
 def _apply_edit(db: Session, routine, version, class_id: int, day: int | None, start_slot: int | None, room_id: int | None, faculty_id: int | None) -> EditResult:
@@ -271,18 +314,29 @@ def _apply_edit(db: Session, routine, version, class_id: int, day: int | None, s
             raise RoutineError("Faculty not found", 404)
         overrides[key] = faculty_id
     problem = build_problem(db, db.get(m.AcademicSession, routine.academic_session_id), routine.batch_ids or None, faculty_overrides=overrides)
-    pls = []
-    for p in placements_of(version):
-        if p.key == key:
-            p = Placement(p.ca_id, p.index, cls.day if day is None else day, cls.start_slot if start_slot is None else start_slot, p.length, cls.room_id if room_id is None else room_id, p.locked)
-        pls.append(p)
-    return EditResult(pls, overrides, key, problem)
+    if day is not None and day not in problem.grid.working_days:
+        raise RoutineError("Select a working day.", 422)
+    if start_slot is not None and not 0 <= start_slot <= problem.grid.slots_per_day - cls.num_slots:
+        raise RoutineError("The class must fit inside the timetable.", 422)
+    if room_id is not None and room_id not in problem.rooms:
+        raise RoutineError("Room not found or inactive.", 422)
+    placements = placements_of(version)
+    _check_sessions(problem, placements)
+    # Imported split meetings share a session key. Move only the selected row.
+    changed = placements[version.classes.index(cls)]
+    if day is not None:
+        changed.day = day
+    if start_slot is not None:
+        changed.start = start_slot
+    if room_id is not None:
+        changed.room_id = room_id
+    return EditResult(placements, overrides, key, problem, changed)
 
 
 def preview_edit(db: Session, routine, version, class_id: int, *, day=None, start_slot=None, room_id=None, faculty_id=None) -> dict:
     er = _apply_edit(db, routine, version, class_id, day, start_slot, room_id, faculty_id)
     conflicts = validate(er.problem, er.placements)
-    mine = [c for c in conflicts if ckey(er.target) in c.classes or (c.type in ("FACULTY_DAILY_LIMIT", "FACULTY_WEEKLY_LIMIT") and er.problem.session(er.target).faculty_id in c.faculty_ids)]
+    mine = [c for c in conflicts if ckey(er.target) in c.classes]
     return {
         "valid": not conflicts,
         "conflicts": [c.to_dict() for c in mine],
@@ -302,15 +356,13 @@ def apply_edit(db: Session, routine, version, class_id: int, *, user_id: int | N
             {"conflicts": mine or [c.to_dict() for c in conflicts], "suggestions": suggest_slots(er.problem, er.placements, er.target)},
         )
     s = er.problem.session(er.target)
-    p = next(p for p in er.placements if p.key == er.target)
+    p = er.changed
     g = er.problem.grid
     room = er.problem.rooms.get(p.room_id)
     note = f"Manual edit: {s.course_code} ({er.problem.who(s)}) → {DAY_NAMES[p.day]} {g.slot_start_time(p.start)}, room {room.number if room else p.room_id}"
     if faculty_id is not None:
         note += f", faculty {er.problem.faculty[faculty_id].name}"
-    for pl in er.placements:
-        if pl.key == er.target:
-            pl.locked = True
+    p.locked = True
     v = save_version(db, routine, er.problem, er.placements, note=note, user_id=user_id, faculty_overrides=er.overrides)
     db.commit()
     return _summary(routine, v)
@@ -318,8 +370,12 @@ def apply_edit(db: Session, routine, version, class_id: int, *, user_id: int | N
 
 def suggest_slots(problem: Problem, placements: list[Placement], key: tuple[int, int], limit: int = 8) -> list[dict]:
     """Valid alternative (day, start, room) placements for one class, best first."""
+    _check_sessions(problem, placements)
     s = problem.session(key)
     g = problem.grid
+    # A whole-session suggestion would incorrectly replace just one fragment.
+    if sum(p.key == key for p in placements) != 1:
+        return []
     others = [p for p in placements if p.key != key]
     fac_busy, batch_busy, room_busy = set(), set(), set()
     ca_days = set()
@@ -346,7 +402,7 @@ def suggest_slots(problem: Problem, placements: list[Placement], key: tuple[int,
             if any((r.id, d, t) in room_busy for t in range(st, st + s.length)):
                 continue
             trial = others + [Placement(s.ca_id, s.index, d, st, s.length, r.id)]
-            if any(ckey(key) in c.classes or c.type in ("FACULTY_DAILY_LIMIT",) for c in validate(problem, trial)):
+            if any(ckey(key) in c.classes for c in validate(problem, trial)):
                 continue
             score = 0
             if current:
@@ -376,10 +432,24 @@ def revalidate(db: Session, routine: m.GeneratedRoutine) -> dict:
     """Re-check the latest version against the *current* data and constraints."""
     v = latest_version(routine)
     problem = problem_for(db, routine, v)
+    if not problem.sessions:
+        raise RoutineError("There are no remaining course assignments to validate.", 409)
     conflicts = validate(problem, placements_of(v))
+    for cls in v.classes:
+        key = (cls.course_assignment_id, cls.session_index)
+        if key not in problem._by_key:
+            continue
+        if (problem.session(key).batch_id != cls.batch_id
+                or problem.grid.slot_start_time(cls.start_slot) != cls.start_time
+                or problem.grid.slot_end_time(cls.start_slot + cls.num_slots - 1) != cls.end_time):
+            conflicts.append(Conflict(
+                "STALE_CLASS", "The batch or academic calendar changed. Regenerate before publishing.",
+                classes=[ckey(key)], batch_ids=[cls.batch_id],
+            ))
     v.conflicts = [c.to_dict() for c in conflicts]
     v.is_valid = not conflicts
     v.metrics = compute_metrics(problem, placements_of(v), conflicts)
+    v.unscheduled = v.metrics["unscheduled"]
     db.commit()
     return _summary(routine, v)
 
@@ -407,8 +477,19 @@ def publish(db: Session, routine: m.GeneratedRoutine, *, user_id: int | None, no
     return pub
 
 
+def _snapshot_scope(routine: m.GeneratedRoutine) -> None:
+    """Preserve legacy versions before changing the routine's selected batches."""
+    for old in routine.versions:
+        if old.batch_ids is None:
+            old.batch_ids = list(routine.batch_ids or [])
+
+
 def restore_version(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersion, *, user_id: int | None) -> dict:
     problem = problem_for(db, routine, version)
+    if not problem.sessions:
+        raise RoutineError("There are no remaining course assignments to restore.", 409)
+    _snapshot_scope(routine)
+    routine.batch_ids = sorted(problem.batches)
     v = save_version(db, routine, problem, placements_of(version), note=f"Restored from v{version.version_no}", user_id=user_id, faculty_overrides=faculty_overrides_of(db, version))
     db.commit()
     return _summary(routine, v)

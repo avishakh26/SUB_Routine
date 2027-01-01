@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -151,11 +151,14 @@ def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None
         obj = db.get(model, item_id)
         if not obj:
             raise HTTPException(404, "Not found")
+        old_batch = obj.batch_id if isinstance(obj, m.Section) else None
         for k, v in body.model_dump().items():
             setattr(obj, k, v)
         db.flush()
         if on_change:
             on_change(db, obj)
+        if old_batch is not None and old_batch != obj.batch_id:
+            _sync_batch_size(db, old_batch)
         db.commit()
         db.refresh(obj)
         return obj
@@ -184,7 +187,7 @@ def _session_changed(db: Session, sess: m.AcademicSession) -> None:
     rebuild_time_slots(db, sess)
 
 
-def _keep_published(column):
+def _keep_published(*columns):
     """Deleting a course, batch or assignment cascades to its classes, so refuse while the published routine uses it."""
 
     def check(db: Session, obj) -> None:
@@ -192,7 +195,7 @@ def _keep_published(column):
             select(m.ScheduledClass.id)
             .join(m.CourseAssignment, m.ScheduledClass.course_assignment_id == m.CourseAssignment.id)
             .join(m.PublishedRoutine, m.PublishedRoutine.version_id == m.ScheduledClass.version_id)
-            .where(m.PublishedRoutine.is_active.is_(True), column == obj.id)
+            .where(m.PublishedRoutine.is_active.is_(True), or_(*(column == obj.id for column in columns)))
             .limit(1)
         )
         if used:
@@ -204,6 +207,10 @@ def _keep_published(column):
 def _session_delete_check(db: Session, sess: m.AcademicSession) -> None:
     if sess.is_current or db.scalar(select(func.count()).select_from(m.AcademicSession)) <= 1:
         raise HTTPException(409, "The current academic session cannot be deleted. Make another session current first.")
+    if db.scalar(select(m.PublishedRoutine.id).where(
+        m.PublishedRoutine.academic_session_id == sess.id, m.PublishedRoutine.is_active.is_(True)
+    )):
+        raise HTTPException(409, "This academic session contains a published routine.")
 
 
 def _sync_batch_size(db: Session, batch_id: int) -> None:
@@ -281,7 +288,7 @@ crud("semesters", m.Semester, sc.SemesterIn, sc.SemesterOut)
 crud("room-types", m.RoomType, sc.RoomTypeIn, sc.RoomTypeOut, order=m.RoomType.name)
 crud("rooms", m.Room, sc.RoomIn, sc.RoomOut, order=m.Room.number)
 crud("room-availability", m.RoomAvailability, sc.RoomAvailabilityIn, sc.RoomAvailabilityOut)
-crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code, on_change=_batch_changed, before_delete=_keep_published(m.CourseAssignment.batch_id))
+crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code, on_change=_batch_changed, before_delete=_keep_published(m.ScheduledClass.batch_id, m.CourseAssignment.batch_id))
 crud("sections", m.Section, sc.SectionIn, sc.SectionOut, order=m.Section.name, on_change=_section_changed, on_delete=_section_deleted)
 crud("faculty", m.Faculty, sc.FacultyIn, sc.FacultyOut, order=m.Faculty.name)
 crud("faculty-availability", m.FacultyAvailability, sc.FacultyAvailabilityIn, sc.FacultyAvailabilityOut)
@@ -512,7 +519,7 @@ def chat(body: sc.ChatIn, db: Session = Depends(get_db), user=Depends(require("c
 
 
 @api.get("/assistant/history")
-def history(limit: int = Query(50, le=200), db: Session = Depends(get_db), user=Depends(get_current_user)):
+def history(limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db), user=Depends(get_current_user)):
     rows = list(db.scalars(select(m.ChatMessage).where(m.ChatMessage.user_id == user.id).order_by(m.ChatMessage.id.desc()).limit(limit)))
     return [{"role": r.role, "content": r.content, "payload": r.payload, "created_at": iso_utc(r.created_at)} for r in reversed(rows)]
 

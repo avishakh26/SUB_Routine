@@ -43,13 +43,25 @@ class DepartmentOut(DepartmentBase, ORM):
     id: int
 
 
+def _required_time(cls, v):
+    if not v:
+        raise ValueError("time is required")
+    return v
+
+
 class BreakSpec(BaseModel):
     label: str = "Break"
     start: str
     end: str
     days: Optional[list[int]] = None
     v_time = field_validator("start", "end")(_hhmm)
+    v_required = field_validator("start", "end")(_required_time)
     v_order = _ordered("start", "end")
+
+    @field_validator("days")
+    @classmethod
+    def validate_days(cls, days):
+        return _days(cls, days)
 
 
 class AcademicSessionBase(BaseModel):
@@ -415,8 +427,8 @@ class RegenerateIn(BaseModel):
 
 class EditIn(BaseModel):
     class_id: int
-    day: Optional[int] = None
-    start_slot: Optional[int] = None
+    day: Optional[int] = Field(default=None, ge=0, le=6)
+    start_slot: Optional[int] = Field(default=None, ge=0)
     room_id: Optional[int] = None
     faculty_id: Optional[int] = None
     force: bool = False
@@ -458,12 +470,6 @@ def _within(low, high):
     return check
 
 
-def _required_time(cls, v):
-    if not v:
-        raise ValueError("time is required")
-    return v
-
-
 def _email(cls, v):
     if v in (None, ""):
         return None
@@ -478,6 +484,18 @@ class DepartmentIn(DepartmentBase):
 
 
 class AcademicSessionIn(AcademicSessionBase):
+    v_required = field_validator("day_start", "day_end")(_required_time)
+
+    @model_validator(mode="after")
+    def validate_grid(self):
+        from .scheduler.problem import to_min
+
+        if to_min(self.day_end) - to_min(self.day_start) < self.slot_minutes:
+            raise ValueError("working hours must contain at least one full slot")
+        if self.min_rest_minutes and self.max_continuous_minutes < self.slot_minutes:
+            raise ValueError("the continuous teaching limit must allow at least one slot")
+        return self
+
     v_text = field_validator("name")(_text)
     v_days = field_validator("working_days")(_days)
 

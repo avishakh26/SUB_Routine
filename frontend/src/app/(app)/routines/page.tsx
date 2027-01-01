@@ -33,6 +33,8 @@ export default function RoutinesPage() {
     try {
       await api(`/routines/${r.routine_id}`, { method: "DELETE" });
       toast.success("Routine deleted");
+      setCmp(null);
+      setSel((ids) => ids.filter((id) => id !== r.routine_id));
       load();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Delete failed");
@@ -77,7 +79,7 @@ export default function RoutinesPage() {
               {rows.map((r) => (
                 <TableRow key={r.routine_id}>
                   <TableCell>
-                    <input type="checkbox" className="size-4" checked={sel.includes(r.routine_id)} onChange={() => setSel((s) => (s.includes(r.routine_id) ? s.filter((x) => x !== r.routine_id) : [...s, r.routine_id]))} />
+                    <input type="checkbox" aria-label={"Compare " + r.name} className="size-4" checked={sel.includes(r.routine_id)} onChange={() => { setCmp(null); setSel((s) => (s.includes(r.routine_id) ? s.filter((x) => x !== r.routine_id) : [...s, r.routine_id])); }} />
                   </TableCell>
                   <TableCell className="font-medium">
                     #{r.routine_id} {r.name}

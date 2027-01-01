@@ -68,16 +68,17 @@ export function TimetableGrid({
   compact?: boolean;
 }) {
   const n = grid.slots.length;
-  const template = `${compact ? 92 : 112}px repeat(${n}, minmax(${compact ? 44 : 54}px, 1fr))`;
+  const template = `var(--day-width, ${compact ? 92 : 112}px) repeat(${n}, minmax(0, 1fr))`;
+  const minWidth = Math.max(900, (compact ? 92 : 112) + n * (compact ? 44 : 54));
   const [over, setOver] = useState<string | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
 
   return (
-    <div className="overflow-x-auto rounded-lg border bg-background">
-      <div className="min-w-[900px]">
+    <div className="timetable-grid overflow-x-auto rounded-lg border bg-background print:overflow-visible">
+      <div className="print:min-w-0!" style={{ minWidth }}>
         {/* header */}
         <div className="sticky top-0 z-10 grid border-b bg-sidebar text-[11px] font-medium text-muted-foreground" style={{ gridTemplateColumns: template }}>
-          <div className="px-2 py-1.5">Day</div>
+          <div className="sticky left-0 z-10 bg-sidebar px-2 py-1.5">Day</div>
           {grid.slots.map((s) => (
             <div key={s.index} className="border-l px-1 py-1.5 text-center tabular-nums">
               {s.start}
@@ -92,10 +93,10 @@ export function TimetableGrid({
           return (
             <div
               key={row.key}
-              className="grid border-b last:border-b-0"
+              className="grid break-inside-avoid border-b last:border-b-0"
               style={{ gridTemplateColumns: template, gridTemplateRows: `repeat(${laneCount}, minmax(${compact ? 58 : 72}px, auto))` }}
             >
-              <div className="flex flex-col justify-center border-r bg-sidebar px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
+              <div className="sticky left-0 z-[2] flex flex-col justify-center border-r bg-sidebar px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
                 <span className="font-semibold">{row.label}</span>
                 {row.sublabel && <span className="text-[10px] text-muted-foreground">{row.sublabel}</span>}
               </div>
@@ -120,6 +121,7 @@ export function TimetableGrid({
                       e.preventDefault();
                       setOver(null);
                       setDragging(null);
+                      if (!editable) return;
                       const id = Number(e.dataTransfer.getData("text/class-id"));
                       if (id && onDropClass) onDropClass(id, row.day, s.index, row);
                     }}

@@ -22,7 +22,7 @@ export default function GeneratePage() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [selBatches, setSelBatches] = useState<number[]>([]);
   const [selStrats, setSelStrats] = useState<string[]>([]);
-  const [timeLimit, setTimeLimit] = useState(8);
+  const [timeLimit, setTimeLimit] = useState("8");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<GenerateResult | null>(null);
 
@@ -43,7 +43,7 @@ export default function GeneratePage() {
     setBusy(true);
     setResult(null);
     try {
-      const r = await api<GenerateResult>("/routines/generate", { method: "POST", json: { batch_ids: selBatches, strategies: selStrats, time_limit: timeLimit } });
+      const r = await api<GenerateResult>("/routines/generate", { method: "POST", json: { batch_ids: selBatches, strategies: selStrats, time_limit: Number(timeLimit) } });
       setResult(r);
       if (r.feasible) toast.success(`${r.options.length} validated routine option(s) generated`);
       else toast.error("No valid routine exists — see the diagnosis");
@@ -79,6 +79,8 @@ export default function GeneratePage() {
               {batches.map((b) => (
                 <button
                   key={b.id}
+                  disabled={busy}
+                  aria-pressed={selBatches.includes(b.id)}
                   onClick={() => setSelBatches((s) => toggle(s, b.id))}
                   className={`rounded-full border px-3 py-1 text-sm ${selBatches.includes(b.id) ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
                 >
@@ -90,7 +92,7 @@ export default function GeneratePage() {
           <div className="grid gap-2 md:grid-cols-2">
             {strategies.map((s) => (
               <label key={s.key} className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${selStrats.includes(s.key) ? "border-primary bg-accent" : ""}`}>
-                <input type="checkbox" className="mt-1 size-4" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
+                <input disabled={busy} type="checkbox" className="mt-1 size-4" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
                 <span>
                   <span className="block text-sm font-medium">{s.label}</span>
                   <span className="text-xs text-muted-foreground">{s.description}</span>
@@ -100,11 +102,11 @@ export default function GeneratePage() {
           </div>
           <div className="flex flex-wrap items-end gap-4">
             <div className="space-y-1">
-              <Label htmlFor="tl">Search time per option (s)</Label>
-              <Input id="tl" type="number" min={1} max={120} value={timeLimit} onChange={(e) => setTimeLimit(Number(e.target.value))} className="w-32" />
+              <Label htmlFor="tl">Search time per option (1–120 s)</Label>
+              <Input id="tl" disabled={busy} type="number" step="any" min={1} max={120} value={timeLimit} onChange={(e) => setTimeLimit(e.target.value)} className="w-32" />
             </div>
-            <Button size="lg" onClick={generate} disabled={busy || !selBatches.length || !selStrats.length}>
-              {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} {busy ? `Solving… (~${timeLimit * selStrats.length}s)` : "Generate routines"}
+            <Button size="lg" onClick={generate} disabled={busy || !(Number(timeLimit) >= 1 && Number(timeLimit) <= 120) || !selBatches.length || !selStrats.length}>
+              {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} {busy ? `Solving… (~${Number(timeLimit) * selStrats.length}s)` : "Generate routines"}
             </Button>
           </div>
         </CardContent>

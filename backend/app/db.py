@@ -66,6 +66,9 @@ def _migrate(eng) -> None:
     if "batches" in tables and "unsectioned_count" not in {c["name"] for c in insp.get_columns("batches")}:
         with eng.begin() as conn:
             conn.execute(text("ALTER TABLE batches ADD COLUMN unsectioned_count INTEGER"))
+    if "routine_versions" in tables and "batch_ids" not in {c["name"] for c in insp.get_columns("routine_versions")}:
+        with eng.begin() as conn:
+            conn.execute(text("ALTER TABLE routine_versions ADD COLUMN batch_ids JSON"))
     if "course_assignments" not in tables:
         return
     cols = {c["name"] for c in insp.get_columns("course_assignments")}

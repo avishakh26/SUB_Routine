@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from html import escape
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -32,10 +33,34 @@ THEORY_BG, LAB_BG, BREAK_BG = "#DBEAFE", "#DCFCE7", "#E5E7EB"
 
 
 # ============================================================================ view model
+def _print_rows(rows):
+    """Put simultaneous draft classes on separate rows to avoid overlapping merged cells."""
+    for label, day, items in rows:
+        lanes = [[]]
+        for item in sorted(items, key=lambda c: c["start_slot"]):
+            for lane in lanes:
+                if not lane or lane[-1]["start_slot"] + lane[-1]["num_slots"] <= item["start_slot"]:
+                    lane.append(item)
+                    break
+            else:
+                lanes.append([item])
+        for lane in lanes:
+            yield label, day, lane
+
+
 def _sections(detail: dict, view: str, ids: list[int] | None = None) -> list[dict]:
     """Split classes into printable sections: [{title, subtitle, rows:[(label, day, classes)]}]."""
     classes = detail["classes"]
     days = detail["grid"]["working_days"]
+    slots = detail["grid"]["slots"]
+    def fits_grid(c):
+        first = c["start_slot"]
+        last = first + c["num_slots"] - 1
+        return (c["day"] in days and 0 <= first <= last < len(slots)
+                and slots[first]["start"] == c["start_time"] and slots[last]["end"] == c["end_time"])
+
+    if not slots or not all(map(fits_grid, classes)):
+        raise RoutineError("This version no longer fits the academic calendar. Regenerate before exporting a grid.", 409)
 
     def by(key_id, key_label):
         groups = defaultdict(list)
@@ -159,8 +184,8 @@ def _pdf_title(text: str, style) -> list:
     """University logo (when present) beside the university name."""
     logo = _logo_drawing(11 * mm)
     if logo is None:
-        return [Paragraph(text, style)]
-    t = Table([[logo, Paragraph(text, style)]], colWidths=[logo.width + 3 * mm, None])
+        return [Paragraph(escape(text), style)]
+    t = Table([[logo, Paragraph(escape(text), style)]], colWidths=[logo.width + 3 * mm, None])
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
     return [t]
 
@@ -190,8 +215,8 @@ def export_pdf(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersi
     for i, sec in enumerate(sections):
         if i:
             story.append(PageBreak())
-        story += [*_pdf_title(hdr[0], h1), Paragraph(hdr[1], small), Paragraph(hdr[2], small), Spacer(1, 3 * mm)]
-        story += [Paragraph(sec["title"], h2), Paragraph(sec["subtitle"], small), Spacer(1, 2 * mm)]
+        story += [*_pdf_title(hdr[0], h1), Paragraph(escape(hdr[1]), small), Paragraph(escape(hdr[2]), small), Spacer(1, 3 * mm)]
+        story += [Paragraph(escape(sec["title"]), h2), Paragraph(escape(sec["subtitle"]), small), Spacer(1, 2 * mm)]
         data = [["Day"] + [f"{s['start']}" for s in grid["slots"]]]
         style = [
             ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9CA3AF")),
@@ -202,19 +227,22 @@ def export_pdf(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVersi
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("ALIGN", (0, 0), (-1, -1), "CENTER"),
         ]
-        for r_i, (label, day, items) in enumerate(sec["rows"], start=1):
+        for r_i, (label, day, items) in enumerate(_print_rows(sec["rows"]), start=1):
             row = [label] + [""] * nslots
             brk = set(grid["breaks"].get(day, grid["breaks"].get(str(day), [])))
             for sidx in brk:
                 style.append(("BACKGROUND", (sidx + 1, r_i), (sidx + 1, r_i), colors.HexColor(BREAK_BG)))
+            # A forced draft placement can cover a break. Do not span the same cells twice.
+            for item in items:
+                brk.difference_update(range(item["start_slot"], item["start_slot"] + item["num_slots"]))
             for run_start, run_end in _runs(brk):
                 lbl = grid["break_labels"].get(f"{day}:{run_start}", "Break")
-                row[run_start + 1] = Paragraph(lbl, cell)
+                row[run_start + 1] = Paragraph(escape(lbl), cell)
                 if run_end - run_start > 1:
                     style.append(("SPAN", (run_start + 1, r_i), (run_end, r_i)))
             for c in items:
                 a, b = c["start_slot"] + 1, c["start_slot"] + c["num_slots"]
-                lines = _cell_text(c, sec["show"])
+                lines = [escape(line) for line in _cell_text(c, sec["show"])]
                 row[a] = Paragraph("<br/>".join([f"<b>{lines[0]}</b>"] + lines[1:]), cell)
                 if b > a:
                     style.append(("SPAN", (a, r_i), (b, r_i)))
@@ -285,6 +313,12 @@ def export_xlsx(db: Session, routine: m.GeneratedRoutine, version: m.RoutineVers
             sh = wb.create_sheet(name)
             _grid_sheet(sh, hdr, sec, grid, border, head_fill)
     buf = io.BytesIO()
+    # All exported text is literal, including course codes that start with "=".
+    for sheet in wb:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
     wb.save(buf)
     return buf.getvalue()
 
@@ -302,7 +336,7 @@ def _grid_sheet(sh, hdr, sec, grid, border, head_fill) -> None:
         sh.column_dimensions[get_column_letter(j)].width = 9
     sh.column_dimensions["A"].width = 14
     wrap = Alignment(wrap_text=True, vertical="center", horizontal="center")
-    for i, (label, day, items) in enumerate(sec["rows"], start=r0 + 1):
+    for i, (label, day, items) in enumerate(_print_rows(sec["rows"]), start=r0 + 1):
         sh.row_dimensions[i].height = 78
         sh.cell(row=i, column=1, value=label).font = Font(bold=True)
         brk = grid["breaks"].get(day, grid["breaks"].get(str(day), []))
@@ -358,6 +392,10 @@ def import_bundle(db: Session, bundle: dict, *, user_id: int | None, name: str |
         raise RoutineError("The file has no classes to import.")
     if not isinstance(bundle.get("routine", {}), dict) or not isinstance(bundle.get("batches", []), list):
         raise RoutineError("The file is damaged: unexpected structure.")
+    if any(not isinstance(code, str) for code in bundle.get("batches", [])) or any(
+        not isinstance(row.get("batch", ""), str) for row in rows
+    ):
+        raise RoutineError("Batch codes must be strings.", 422)
     sess = current_session(db)
     batches = {b.code: b for b in db.scalars(select(m.Batch))}
     rooms = {r.number: r for r in db.scalars(select(m.Room))}
@@ -391,20 +429,27 @@ def import_bundle(db: Session, bundle: dict, *, user_id: int | None, name: str |
         try:
             start = g.slot_of(row["start"])
             end = g.slot_of(row["end"], ceil=True)
-            key = (ca.id, int(row.get("session", 0)))
-        except (KeyError, TypeError, ValueError, AttributeError):
+            if row["start"].strip().zfill(5) != g.slot_start_time(start) or row["end"].strip().zfill(5) != g.slot_end_time(end - 1):
+                raise ValueError
+            key = (ca.id, int(str(row.get("session", 0))))
+            if key not in problem._by_key or end <= start:
+                raise ValueError
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             errors.append(f"Row {i}: bad start, end or session")
             continue
         fac = faculty.get(str(row.get("faculty")))
+        if row.get("faculty") and fac is None:
+            errors.append(f"Row {i}: unknown faculty {row['faculty']}")
+            continue
         if fac and fac.id != ca.faculty_id:
             overrides[key] = fac.id
-        placements.append(Placement(ca.id, key[1], day, start, max(1, end - start), room.id))
+        placements.append(Placement(ca.id, key[1], day, start, end - start, room.id))
     if not placements:
         raise RoutineError("Import failed: " + "; ".join(errors[:5]))
     if overrides:
         problem = build_problem(db, sess, batch_ids, faculty_overrides=overrides)
     routine = _new_routine(db, sess, "import", bundle.get("routine", {}).get("strategy", "balanced") if bundle.get("routine", {}).get("strategy") in ("balanced", "min_gaps", "max_room_util", "faculty_pref") else "balanced", batch_ids, user_id, "Imported")
-    routine.name = name or f"Imported – {bundle.get('routine', {}).get('name', 'routine')}"
+    routine.name = (name or f"Imported – {bundle.get('routine', {}).get('name', 'routine')}")[:120]
     v = save_version(db, routine, problem, placements, note=f"Imported {len(placements)} classes" + (f"; {len(errors)} row(s) skipped" if errors else ""), user_id=user_id, faculty_overrides=overrides)
     db.commit()
     return {"routine": _summary(routine, v), "imported": len(placements), "errors": errors}

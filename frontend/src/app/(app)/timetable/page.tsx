@@ -17,7 +17,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, ApiError, download, upload } from "@/lib/api";
+import { api, download, upload } from "@/lib/api";
 import type { ClassItem, Conflict, Faculty, PreviewResult, Room, RoomType, RoutineDetail, RoutineSummary, Suggestion } from "@/lib/types";
 import { useAuth } from "@/components/auth-provider";
 import { RoutineViewer } from "@/components/routine-viewer";
@@ -28,7 +28,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { MetricsPanel } from "@/components/metrics";
 
@@ -39,6 +39,8 @@ type Pending = { cls: ClassItem; day: number; start_slot: number; room_id?: numb
 export default function TimetablePage() {
   const { can } = useAuth();
   const [routines, setRoutines] = useState<RoutineSummary[]>([]);
+  const [loadError, setLoadError] = useState("");
+  const [initialized, setInitialized] = useState(false);
   const [rid, setRid] = useState<number | null>(null);
   const [versionId, setVersionId] = useState<number | null>(null);
   const [detail, setDetail] = useState<RoutineDetail | null>(null);
@@ -51,11 +53,19 @@ export default function TimetablePage() {
   const [highlight, setHighlight] = useState<Set<string>>(new Set());
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const editable = can("committee") && detail !== null && (versionId === null || versionId === detail.versions[0]?.id);
+  const editable = can("committee") && detail !== null && versionId === null;
+
+  function selectVersion(id: number | null) {
+    if (id === versionId) return;
+    setLoadError("");
+    setDetail(null);
+    setVersionId(id);
+  }
 
   useEffect(() => {
     Promise.all([api<RoutineSummary[]>("/routines"), api<Room[]>("/rooms"), api<RoomType[]>("/room-types"), api<Faculty[]>("/faculty")])
       .then(([rs, r, t, f]) => {
+        setInitialized(true);
         setRoutines(rs);
         setRooms(r);
         setTypes(t);
@@ -63,7 +73,7 @@ export default function TimetablePage() {
         const saved = Number(localStorage.getItem(ROUTINE_KEY));
         setRid(rs.find((x) => x.routine_id === saved)?.routine_id ?? rs[0]?.routine_id ?? null);
       })
-      .catch((e) => toast.error(e.message));
+      .catch((e) => setLoadError(e.message));
   }, []);
 
   const fetchDetail = useCallback(() => api<RoutineDetail>(`/routines/${rid}${versionId ? `?version_id=${versionId}` : ""}`), [rid, versionId]);
@@ -77,7 +87,7 @@ export default function TimetablePage() {
     let alive = true;
     fetchDetail()
       .then((d) => alive && setDetail(d))
-      .catch((e) => toast.error(e.message));
+      .catch((e) => { if (alive) setLoadError(e.message); });
     return () => {
       alive = false;
     };
@@ -87,7 +97,7 @@ export default function TimetablePage() {
     setRoutines(await api<RoutineSummary[]>("/routines"));
   }
 
-  async function run<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
+  async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
     try {
       return await fn();
@@ -114,7 +124,7 @@ export default function TimetablePage() {
   }
 
   async function onDrop(classId: number, day: number, slot: number, row: GridRow) {
-    if (!detail) return;
+    if (!editable || busy || !detail) return;
     const cls = detail.classes.find((c) => c.id === classId);
     if (!cls) return;
     if (cls.day === day && cls.start_slot === slot && (!row.roomId || row.roomId === cls.room_id)) return;
@@ -132,38 +142,33 @@ export default function TimetablePage() {
     await run("Applying…", () => applyMove(cls, { day: s.day, start_slot: s.start_slot, room_id: s.room_id }));
   }
 
-  async function regenerate(mode: "partial" | "full") {
-    const out = await run("Regenerating…", () =>
-      api<{ ok: boolean; mode?: string; moved?: number; diagnostics?: { summary: string } }>(`/routines/${rid}/regenerate`, { method: "POST", json: { mode } }),
-    );
-    if (!out) return;
-    if (out.ok) toast.success(`Regenerated (${out.mode}); ${out.moved} class(es) moved`);
-    else toast.error(out.diagnostics?.summary ?? "Regeneration impossible");
-    setVersionId(null);
-    await load();
-    await refreshList();
-  }
-
-  async function addMissingBatches() {
+  async function regenerate(mode: "partial" | "full", addMissing = false) {
     if (!detail) return;
-    const ids = detail.routine.missing_batches.map((b) => b.id);
-    const out = await run("Adding batches…", () =>
-      api<{ ok: boolean; moved?: number; diagnostics?: { summary: string } }>(`/routines/${rid}/regenerate`, { method: "POST", json: { mode: "partial", add_batch_ids: ids } }),
-    );
-    if (!out) return;
-    if (out.ok) toast.success(`Added batch ${detail.routine.missing_batches.map((b) => b.code).join(", ")} to this routine`);
-    else toast.error(out.diagnostics?.summary ?? "Could not fit the new batches; try Generate & Compare for a fresh routine");
-    setVersionId(null);
-    await load();
-    await refreshList();
+    const batches = addMissing ? detail.routine.missing_batches : [];
+    await run(addMissing ? "Adding batches…" : "Regenerating…", async () => {
+      const out = await api<{ ok: boolean; mode?: string; moved?: number; diagnostics?: { summary: string } }>(
+        `/routines/${rid}/regenerate`,
+        { method: "POST", json: { mode, add_batch_ids: addMissing ? batches.map((b) => b.id) : undefined } },
+      );
+      if (!out.ok) {
+        toast.error(out.diagnostics?.summary ?? "Regeneration impossible");
+        return;
+      }
+      toast.success(addMissing
+        ? `Added batch ${batches.map((b) => b.code).join(", ")} to this routine`
+        : `Regenerated (${out.mode}); ${out.moved} class(es) moved`);
+      await load();
+      await refreshList();
+    });
   }
 
   async function validate() {
-    const s = await run("Validating…", () => api<RoutineSummary>(`/routines/${rid}/validate`, { method: "POST" }));
-    if (!s) return;
-    if (s.is_valid) toast.success("All mandatory constraints satisfied against current data");
-    else toast.error(`${s.conflicts.length} conflict(s) found against current data`);
-    await load();
+    await run("Validating…", async () => {
+      const s = await api<RoutineSummary>(`/routines/${rid}/validate`, { method: "POST" });
+      if (s.is_valid) toast.success("All mandatory constraints satisfied against current data");
+      else toast.error(`${s.conflicts.length} conflict(s) found against current data`);
+      await load();
+    });
   }
 
   async function publish() {
@@ -172,29 +177,33 @@ export default function TimetablePage() {
       try {
         await api(`/routines/${rid}/publish`, { method: "POST", json: {} });
         toast.success("Routine published");
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 409) toast.error(e.message);
-        else throw e;
+      } finally {
+        await load();
+        await refreshList();
       }
     });
-    await load();
-    await refreshList();
   }
 
   async function restore(vid: number) {
-    await run("Restoring…", () => api(`/routines/${rid}/versions/${vid}/restore`, { method: "POST" }));
-    setVersionId(null);
-    await load();
-    toast.success("Version restored as a new version");
+    await run("Restoring…", async () => {
+      await api(`/routines/${rid}/versions/${vid}/restore`, { method: "POST" });
+      selectVersion(null);
+      toast.success("Version restored as a new version");
+      await refreshList();
+    });
   }
 
   async function importFile(f: File) {
-    const res = await run("Importing…", () => upload<{ routine: RoutineSummary; imported: number; errors: string[] }>("/routines/import", f));
-    if (!res) return;
-    toast.success(`Imported ${res.imported} classes${res.errors.length ? `, ${res.errors.length} skipped` : ""}`);
-    await refreshList();
-    setVersionId(null);
-    setRid(res.routine.routine_id);
+    if (fileRef.current) fileRef.current.value = "";
+    await run("Importing…", async () => {
+      const res = await upload<{ routine: RoutineSummary; imported: number; errors: string[] }>("/routines/import", f);
+      toast.success(`Imported ${res.imported} classes${res.errors.length ? `, ${res.errors.length} skipped` : ""}`);
+      await refreshList();
+      setVersionId(null);
+      setDetail(null);
+      setLoadError("");
+      setRid(res.routine.routine_id);
+    });
   }
 
   function exportFile(kind: string, view?: string) {
@@ -210,11 +219,11 @@ export default function TimetablePage() {
       <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Timetable Editor</h1>
-          <p className="text-sm text-muted-foreground">Drag a class to a free period to move it — every change is revalidated against all mandatory rules.</p>
+          <p className="text-sm text-muted-foreground">{can("committee") && versionId === null ? "Select a class to edit it or drag it to a free period." : "Select a class to view its details."}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <NativeSelect className="w-80" value={rid ?? ""} onChange={(e) => { setVersionId(null); setRid(Number(e.target.value)); }} aria-label="Routine">
-            {routines.length === 0 && <option value="">No routines yet — generate one first</option>}
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <NativeSelect disabled={!!busy || !routines.length} className="w-80" value={rid ?? ""} onChange={(e) => { setDetail(null); setLoadError(""); setVersionId(null); setRid(Number(e.target.value)); }} aria-label="Routine">
+            {routines.length === 0 && <option value="">{initialized ? "No routines yet" : "Loading routines…"}</option>}
             {routines.map((r) => (
               <option key={r.routine_id} value={r.routine_id}>
                 #{r.routine_id} {r.name}{r.batch_codes?.length ? ` · batches ${r.batch_codes.join(", ")}` : ""} {r.status === "published" ? "· PUBLISHED" : ""}
@@ -222,7 +231,7 @@ export default function TimetablePage() {
             ))}
           </NativeSelect>
           {detail && (
-            <NativeSelect className="w-28" value={versionId ?? detail.versions[0]?.id} onChange={(e) => setVersionId(Number(e.target.value) === detail.versions[0]?.id ? null : Number(e.target.value))} aria-label="Version">
+            <NativeSelect disabled={!!busy} className="w-28" value={versionId ?? detail.versions[0]?.id} onChange={(e) => selectVersion(Number(e.target.value) === detail.versions[0]?.id ? null : Number(e.target.value))} aria-label="Version">
               {detail.versions.map((v) => (
                 <option key={v.id} value={v.id}>
                   v{v.version_no} {v.is_valid ? "✓" : "⚠"}
@@ -233,9 +242,12 @@ export default function TimetablePage() {
         </div>
       </div>
 
+      {loadError ? <p role="alert" className="text-destructive">{loadError}</p> : rid && !detail ? (
+        <p role="status" className="text-muted-foreground">Loading timetable…</p>
+      ) : null}
       {detail && (
         <>
-          {detail.routine.missing_batches?.length > 0 && (
+          {editable && detail.routine.missing_batches?.length > 0 && (
             <Alert className="border-amber-300 bg-amber-50 print:hidden">
               <AlertTriangle className="text-amber-700" />
               <AlertTitle>
@@ -245,7 +257,7 @@ export default function TimetablePage() {
                 <span>
                   It was generated for batch {detail.routine.batch_codes.join(", ")}. Add the missing batches here (existing classes stay where they are), or generate a new routine under Generate &amp; Compare.
                 </span>
-                <Button size="sm" onClick={addMissingBatches} disabled={!!busy}>
+                <Button size="sm" onClick={() => regenerate("partial", true)} disabled={!!busy}>
                   Add missing batches
                 </Button>
               </AlertDescription>
@@ -267,10 +279,10 @@ export default function TimetablePage() {
                   <Loader2 className="mr-1 size-4 animate-spin" /> {busy}
                 </span>
               )}
-              <Button variant="outline" size="sm" onClick={validate} disabled={!!busy}>
+              <Button variant="outline" size="sm" onClick={validate} disabled={!!busy || versionId !== null}>
                 <ShieldCheck /> Validate
               </Button>
-              {can("committee") && (
+              {editable && (
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<Button variant="outline" size="sm" disabled={!!busy} />}>
                     <RefreshCw /> Regenerate
@@ -286,11 +298,13 @@ export default function TimetablePage() {
                   <Download /> Export
                 </DropdownMenuTrigger>
                 <DropdownMenuContent>
-                  <DropdownMenuLabel>Branded PDF</DropdownMenuLabel>
-                  <DropdownMenuItem onClick={() => exportFile("pdf", "batch")}>Batch-wise PDF</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => exportFile("pdf", "master")}>Master PDF</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => exportFile("pdf", "faculty")}>Faculty-wise PDF</DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => exportFile("pdf", "room")}>Room-wise PDF</DropdownMenuItem>
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>Branded PDF</DropdownMenuLabel>
+                    <DropdownMenuItem onClick={() => exportFile("pdf", "batch")}>Batch-wise PDF</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportFile("pdf", "master")}>Master PDF</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportFile("pdf", "faculty")}>Faculty-wise PDF</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportFile("pdf", "room")}>Room-wise PDF</DropdownMenuItem>
+                  </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => exportFile("xlsx")}>
                     <FileSpreadsheet /> Excel workbook (.xlsx)
@@ -321,14 +335,14 @@ export default function TimetablePage() {
           </div>
 
           {!editable && versionId !== null && (
-            <div className="flex items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm print:hidden">
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm print:hidden">
               <History className="size-4" /> You are viewing an older version (read-only).
               {can("committee") && (
-                <Button size="sm" variant="outline" onClick={() => restore(versionId!)}>
+                <Button size="sm" variant="outline" disabled={!!busy} onClick={() => restore(versionId)}>
                   Restore as latest
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => setVersionId(null)}>
+              <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => selectVersion(null)}>
                 Back to latest
               </Button>
             </div>
@@ -343,7 +357,7 @@ export default function TimetablePage() {
 
           <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
             <div className="min-w-0">
-              <RoutineViewer detail={detail} rooms={rooms} roomTypes={types} editable={editable} onDropClass={onDrop} onClassClick={(c) => setEdit(c)} highlight={highlight} />
+              <RoutineViewer key={rid} detail={detail} rooms={rooms} roomTypes={types} editable={editable && !busy} onDropClass={onDrop} onClassClick={(c) => !busy && setEdit(c)} highlight={highlight} />
             </div>
             <div className="space-y-4 print:hidden">
               <ConflictPanel conflicts={conflicts} onHover={(c) => setHighlight(new Set(c?.classes ?? []))} />
@@ -356,7 +370,7 @@ export default function TimetablePage() {
                 </CardHeader>
                 <CardContent className="max-h-72 space-y-1.5 overflow-y-auto text-xs">
                   {detail.versions.map((v) => (
-                    <button key={v.id} className={`block w-full rounded-md border p-2 text-left hover:bg-muted ${detail.version.id === v.id ? "border-primary" : ""}`} onClick={() => setVersionId(v.id === detail.versions[0].id ? null : v.id)}>
+                    <button key={v.id} className={`block w-full rounded-md border p-2 text-left hover:bg-muted ${detail.version.id === v.id ? "border-primary" : ""}`} disabled={!!busy} onClick={() => selectVersion(v.id === detail.versions[0].id ? null : v.id)}>
                       <span className="font-semibold">v{v.version_no}</span> {v.is_valid ? <span className="text-emerald-700">✓ valid</span> : <span className="text-red-600">⚠ {v.conflict_count}</span>}
                       <span className="block text-muted-foreground">{v.note}</span>
                     </button>
@@ -370,6 +384,7 @@ export default function TimetablePage() {
 
       {edit && detail && (
         <EditDialog
+          saving={!!busy}
           cls={edit}
           detail={detail}
           rooms={rooms}
@@ -378,15 +393,17 @@ export default function TimetablePage() {
           onClose={() => setEdit(null)}
           preview={(b) => previewMove(edit, b.day, b.start_slot, b.room_id, b.faculty_id)}
           onSave={async (b, force) => {
-            await run("Saving…", () => applyMove(edit, b, force));
-            setEdit(null);
+            await run("Saving…", async () => {
+              await applyMove(edit, b, force);
+              setEdit(null);
+            });
           }}
           onSuggestion={(s) => applySuggestion(edit, s)}
         />
       )}
 
       <Dialog open={!!pending} onOpenChange={(o) => !o && setPending(null)}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-red-700">
               <AlertTriangle /> This move creates conflicts
@@ -403,6 +420,7 @@ export default function TimetablePage() {
             </Button>
             <Button
               variant="destructive"
+              className="h-auto whitespace-normal"
               onClick={async () => {
                 const p = pending!;
                 setPending(null);
@@ -476,6 +494,7 @@ function SuggestionList({ suggestions, onPick }: { suggestions: Suggestion[]; on
 }
 
 function EditDialog({
+  saving,
   cls,
   detail,
   rooms,
@@ -486,6 +505,7 @@ function EditDialog({
   onSave,
   onSuggestion,
 }: {
+  saving: boolean;
   cls: ClassItem;
   detail: RoutineDetail;
   rooms: Room[];
@@ -511,7 +531,7 @@ function EditDialog({
       setChecking(true);
       preview({ day, start_slot: slot, room_id: roomId !== cls.room_id ? roomId : undefined, faculty_id: facId !== cls.faculty_id ? facId : undefined })
         .then((r) => !cancelled && setRes(r))
-        .catch((e) => toast.error(e.message))
+        .catch((e) => { if (!cancelled) toast.error(e.message); })
         .finally(() => !cancelled && setChecking(false));
     }, 250);
     return () => {
@@ -537,10 +557,10 @@ function EditDialog({
         </DialogHeader>
         {editable ? (
           <>
-            <div className="grid grid-cols-2 gap-3">
+            <fieldset disabled={saving} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label>Day</Label>
-                <NativeSelect value={day} onChange={(e) => setDay(Number(e.target.value))}>
+                <NativeSelect aria-label="Day" value={day} onChange={(e) => { setRes(null); setChecking(true); setDay(Number(e.target.value)); }}>
                   {g.working_days.map((d) => (
                     <option key={d} value={d}>
                       {g.day_names[String(d)]}
@@ -550,7 +570,7 @@ function EditDialog({
               </div>
               <div className="space-y-1">
                 <Label>Start time</Label>
-                <NativeSelect value={slot} onChange={(e) => setSlot(Number(e.target.value))}>
+                <NativeSelect aria-label="Start time" value={slot} onChange={(e) => { setRes(null); setChecking(true); setSlot(Number(e.target.value)); }}>
                   {g.slots.slice(0, g.slots.length - cls.num_slots + 1).map((s) => (
                     <option key={s.index} value={s.index}>
                       {s.start} – {g.slots[s.index + cls.num_slots - 1]?.end}
@@ -560,7 +580,7 @@ function EditDialog({
               </div>
               <div className="space-y-1">
                 <Label>Room</Label>
-                <NativeSelect value={roomId} onChange={(e) => setRoomId(Number(e.target.value))}>
+                <NativeSelect aria-label="Room" value={roomId} onChange={(e) => { setRes(null); setChecking(true); setRoomId(Number(e.target.value)); }}>
                   {rooms.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.number} · {r.name} ({r.capacity})
@@ -570,7 +590,7 @@ function EditDialog({
               </div>
               <div className="space-y-1">
                 <Label>Faculty</Label>
-                <NativeSelect value={facId} onChange={(e) => setFacId(Number(e.target.value))}>
+                <NativeSelect aria-label="Faculty" value={facId} onChange={(e) => { setRes(null); setChecking(true); setFacId(Number(e.target.value)); }}>
                   {faculty.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name}
@@ -578,8 +598,8 @@ function EditDialog({
                   ))}
                 </NativeSelect>
               </div>
-            </div>
-            <div className="min-h-10">
+            </fieldset>
+            <div className="min-h-10" aria-live="polite">
               {checking ? (
                 <p className="flex items-center text-sm text-muted-foreground">
                   <Loader2 className="mr-1 size-4 animate-spin" /> Checking all constraints…
@@ -592,22 +612,22 @@ function EditDialog({
                 <ConflictList conflicts={res.conflicts} />
               ) : null}
             </div>
-            {res && res.suggestions.length > 0 && <SuggestionList suggestions={res.suggestions} onPick={onSuggestion} />}
+            {!saving && res && res.suggestions.length > 0 && <SuggestionList suggestions={res.suggestions} onPick={onSuggestion} />}
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">Read-only: select the latest version to edit.</p>
+          <p className="text-sm text-muted-foreground">This class is read-only.</p>
         )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Close
           </Button>
           {editable && res && res.conflicts.length > 0 && changed && (
-            <Button variant="destructive" onClick={() => onSave(body, true)}>
+            <Button variant="destructive" disabled={saving} onClick={() => onSave(body, true)}>
               Save anyway (draft)
             </Button>
           )}
           {editable && (
-            <Button onClick={() => onSave(body, false)} disabled={!changed || checking || !res || res.conflicts.length > 0}>
+            <Button onClick={() => onSave(body, false)} disabled={saving || !changed || checking || !res || res.conflicts.length > 0}>
               Save change
             </Button>
           )}

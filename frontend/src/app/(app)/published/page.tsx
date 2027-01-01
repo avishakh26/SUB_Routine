@@ -5,7 +5,9 @@ import Link from "next/link";
 import { AlertTriangle, CalendarCheck2, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, download } from "@/lib/api";
-import type { Room, RoomType, RoutineDetail } from "@/lib/types";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { whoLabel } from "@/components/timetable-grid";
+import type { ClassItem, Room, RoomType, RoutineDetail } from "@/lib/types";
 import { RoutineViewer } from "@/components/routine-viewer";
 import { useAuth } from "@/components/auth-provider";
 import { rememberRoutine } from "@/lib/store";
@@ -16,6 +18,8 @@ type Published = RoutineDetail & { published_at: string; routine_id: number; ver
 
 export default function PublishedPage() {
   const [data, setData] = useState<Published | null | undefined>(undefined);
+  const [selected, setSelected] = useState<ClassItem | null>(null);
+  const [error, setError] = useState("");
   const [rooms, setRooms] = useState<Room[]>([]);
   const [types, setTypes] = useState<RoomType[]>([]);
   const { can } = useAuth();
@@ -27,8 +31,10 @@ export default function PublishedPage() {
         setRooms(r);
         setTypes(t);
       })
-      .catch((e) => toast.error(e.message));
+      .catch((e) => setError(e.message));
   }, []);
+
+  if (error) return <p role="alert" className="text-destructive">{error}</p>;
 
   if (data === undefined)
     return (
@@ -56,7 +62,7 @@ export default function PublishedPage() {
             {data.routine.name} · v{data.version.version_no} · published {new Date(data.published_at).toLocaleString()} · validated conflict-free
           </p>
         </div>
-        <div className="flex gap-2 print:hidden">
+        <div className="flex flex-wrap gap-2 print:hidden">
           <Button variant="outline" size="sm" onClick={() => dl("pdf", "batch")}>
             <Download /> Batch PDF
           </Button>
@@ -90,7 +96,22 @@ export default function PublishedPage() {
           </AlertDescription>
         </Alert>
       )}
-      <RoutineViewer detail={data} rooms={rooms} roomTypes={types} />
+      <RoutineViewer detail={data} rooms={rooms} roomTypes={types} onClassClick={setSelected} />
+      <Dialog open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{selected?.course_code} · {selected?.course_name}</DialogTitle>
+            <DialogDescription>{selected && whoLabel(selected)} · {selected?.course_type}</DialogDescription>
+          </DialogHeader>
+          {selected && (
+            <div className="space-y-1">
+              <p>{selected.day_name} {selected.start_time}–{selected.end_time}</p>
+              <p>Room {selected.room_number} · {selected.room_type}</p>
+              <p>{selected.faculty_name}</p>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

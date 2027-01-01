@@ -6,6 +6,18 @@ import pytest
 from app import models as m
 
 
+def test_move_section_recounts_both_batches(client, admin):
+    first, second = client.get("/api/batches", headers=admin).json()[:2]
+    section = client.post("/api/sections", headers=admin, json={
+        "name": "Test", "batch_id": first["id"], "student_count": 12
+    }).json()
+    moved = client.put(f"/api/sections/{section['id']}", headers=admin,
+                       json={**section, "batch_id": second["id"]})
+    assert moved.status_code == 200
+    for batch, expected in [(first, first["student_count"]), (second, 12)]:
+        assert client.get(f"/api/batches/{batch['id']}", headers=admin).json()["student_count"] == expected
+
+
 def _publish(client, admin) -> dict:
     out = client.post("/api/routines/generate", headers=admin, json={"strategies": ["balanced"]}).json()
     rid = out["options"][0]["routine_id"]
