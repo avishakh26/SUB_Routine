@@ -69,7 +69,7 @@ export function TimetableGrid({
 }) {
   const n = grid.slots.length;
   const template = `var(--day-width, ${compact ? 92 : 112}px) repeat(${n}, minmax(0, 1fr))`;
-  const minWidth = Math.max(900, (compact ? 92 : 112) + n * (compact ? 44 : 54));
+  const minWidth = Math.max(900, (compact ? 92 : 112) + n * (compact ? 54 : 68));
   const [over, setOver] = useState<string | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
 
@@ -77,10 +77,10 @@ export function TimetableGrid({
     <div className="timetable-grid overflow-x-auto rounded-lg border bg-background print:overflow-visible">
       <div className="print:min-w-0!" style={{ minWidth }}>
         {/* header */}
-        <div className="sticky top-0 z-10 grid border-b bg-sidebar text-[11px] font-medium text-muted-foreground" style={{ gridTemplateColumns: template }}>
+        <div className="sticky top-0 z-10 grid border-b bg-sidebar text-xs font-medium text-muted-foreground" style={{ gridTemplateColumns: template }}>
           <div className="sticky left-0 z-10 bg-sidebar px-2 py-1.5">Day</div>
           {grid.slots.map((s) => (
-            <div key={s.index} className="border-l px-1 py-1.5 text-center tabular-nums">
+            <div key={s.index} className="border-l px-1 py-3 text-center tabular-nums">
               {s.start}
             </div>
           ))}
@@ -94,7 +94,7 @@ export function TimetableGrid({
             <div
               key={row.key}
               className="grid break-inside-avoid border-b last:border-b-0"
-              style={{ gridTemplateColumns: template, gridTemplateRows: `repeat(${laneCount}, minmax(${compact ? 58 : 72}px, auto))` }}
+              style={{ gridTemplateColumns: template, gridTemplateRows: `repeat(${laneCount}, minmax(${compact ? 76 : 96}px, auto))` }}
             >
               <div className="sticky left-0 z-[2] flex flex-col justify-center border-r bg-sidebar px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
                 <span className="font-semibold">{row.label}</span>
@@ -158,7 +158,7 @@ export function TimetableGrid({
                     onClick={() => onClassClick?.(c)}
                     style={{ gridRow: (ln.get(c.id) ?? 0) + 1, gridColumn: `${c.start_slot + 2} / span ${c.num_slots}` }}
                     className={cn(
-                      "relative z-[1] m-0.5 flex flex-col overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight transition-shadow hover:shadow-sm",
+                      "relative z-[1] m-1 flex flex-col gap-0.5 overflow-hidden rounded-lg border px-2 py-2 text-left text-xs leading-snug print:m-0.5 print:gap-0 print:py-1 transition-shadow hover:shadow-sm",
                       lab ? "border-[#2f9c78]/40 bg-[#0f2f2a] text-[#a7f0d4] print:bg-[#eaf5f1] print:text-[#14604a]" : "border-[#8b6ce8]/45 bg-[#22174a] text-[#ddd3ff] print:bg-[#f0effc] print:text-[#342d8f]",
                       bad && "border-red-500 bg-red-50 ring-2 ring-red-400",
                       selectedKeys?.has(c.key) && "ring-2 ring-amber-400",

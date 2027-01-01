@@ -152,6 +152,19 @@
 }
 
 @layer components {
+  @media screen {
+    main h1 + p {
+      margin-top: 0.625rem;
+      line-height: 1.65;
+      max-width: 78ch;
+    }
+
+    main h1.text-2xl {
+      font-size: clamp(1.5rem, 2vw, 1.875rem);
+      line-height: 1.25;
+    }
+  }
+
   .text-gradient {
     background: linear-gradient(116deg, #8b6ce8 20%, #a285ff 50%, #f558aa 80%);
     background-clip: text;

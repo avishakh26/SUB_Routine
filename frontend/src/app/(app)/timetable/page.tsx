@@ -215,7 +215,7 @@ export default function TimetablePage() {
   const conflicts = detail?.version.conflicts ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Timetable Editor</h1>
@@ -273,7 +273,7 @@ export default function TimetablePage() {
             {detail.is_published_version && <Badge className="bg-primary">This version is published</Badge>}
             <Badge variant="outline">{detail.routine.strategy_label}</Badge>
             <span className="text-xs text-muted-foreground">v{detail.version.version_no}: {detail.version.note}</span>
-            <div className="ml-auto flex flex-wrap gap-2">
+            <div className="ml-auto flex flex-wrap gap-3">
               {busy && (
                 <span className="flex items-center text-sm text-muted-foreground">
                   <Loader2 className="mr-1 size-4 animate-spin" /> {busy}
@@ -355,11 +355,11 @@ export default function TimetablePage() {
             </p>
           </div>
 
-          <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+          <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,1fr)_340px]">
             <div className="min-w-0">
               <RoutineViewer key={rid} detail={detail} rooms={rooms} roomTypes={types} editable={editable && !busy} onDropClass={onDrop} onClassClick={(c) => !busy && setEdit(c)} highlight={highlight} />
             </div>
-            <div className="space-y-4 print:hidden">
+            <div className="grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-2 2xl:grid-cols-1 print:hidden">
               <ConflictPanel conflicts={conflicts} onHover={(c) => setHighlight(new Set(c?.classes ?? []))} />
               <MetricsPanel metrics={detail.version.metrics} />
               <Card>
@@ -368,7 +368,7 @@ export default function TimetablePage() {
                     <History className="size-4" /> Versions
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="max-h-72 space-y-1.5 overflow-y-auto text-xs">
+                <CardContent className="max-h-72 space-y-3 overflow-y-auto text-sm">
                   {detail.versions.map((v) => (
                     <button key={v.id} className={`block w-full rounded-md border p-2 text-left hover:bg-muted ${detail.version.id === v.id ? "border-primary" : ""}`} disabled={!!busy} onClick={() => selectVersion(v.id === detail.versions[0].id ? null : v.id)}>
                       <span className="font-semibold">v{v.version_no}</span> {v.is_valid ? <span className="text-emerald-700">✓ valid</span> : <span className="text-red-600">⚠ {v.conflict_count}</span>}
@@ -557,7 +557,7 @@ function EditDialog({
         </DialogHeader>
         {editable ? (
           <>
-            <fieldset disabled={saving} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <fieldset disabled={saving} className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <div className="space-y-1">
                 <Label>Day</Label>
                 <NativeSelect aria-label="Day" value={day} onChange={(e) => { setRes(null); setChecking(true); setDay(Number(e.target.value)); }}>

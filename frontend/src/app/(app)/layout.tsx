@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   Bot,
   BookOpen,
@@ -58,6 +58,13 @@ const NAV: { section: string; items: { href: string; label: string; icon: React.
   },
 ];
 
+const subscribe = () => () => {};
+
+function PendingRoute({ children }: { children: React.ReactNode }) {
+  const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  return hydrated ? null : <div hidden>{children}</div>;
+}
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout, can } = useAuth();
   const pathname = usePathname();
@@ -73,9 +80,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   if (loading || !user) {
     return (
-      <div role="status" className="flex min-h-dvh items-center justify-center text-muted-foreground">
-        <Loader2 className="mr-2 animate-spin" /> Loading…
-      </div>
+      <>
+        <div role="status" className="flex min-h-dvh items-center justify-center text-muted-foreground">
+          <Loader2 className="mr-2 animate-spin" /> Loading…
+        </div>
+        {/* Keep the route available for Next.js validation without starting its data effects. */}
+        <PendingRoute>{children}</PendingRoute>
+      </>
     );
   }
 
@@ -84,10 +95,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const allowed = !needed || can(needed);
 
   const nav = (
-    <nav className="space-y-3.5">
+    <nav className="space-y-6">
       {NAV.map((sec) => (
         <div key={sec.section}>
-          <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{sec.section}</p>
+          <p className="px-3 pb-2 text-xs font-semibold tracking-wide text-muted-foreground">{sec.section}</p>
           {sec.items
             .filter((i) => !i.role || can(i.role))
             .map((i) => {
@@ -99,11 +110,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setOpen(false)}
                   className={cn(
-                    "flex items-center gap-2.5 rounded-full px-2.5 py-1.5 text-[13px] text-sidebar-foreground transition-colors hover:bg-secondary",
+                    "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-sidebar-foreground transition-colors hover:bg-secondary",
                     active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-primary/40 hover:bg-sidebar-accent",
                   )}
                 >
-                  <i.icon className="size-3.5 shrink-0" />
+                  <i.icon className="size-4 shrink-0" />
                   {i.label}
                 </Link>
               );
@@ -115,14 +126,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   const sidebar = (
     <>
-        <div className="mb-5 flex items-center gap-2 px-1 max-lg:pr-7">
+        <div className="mb-7 flex items-center gap-3 px-1 max-lg:pr-7">
           {/* only the crest of the university logo; the full lockup is too wide for the sidebar */}
           <svg viewBox="12 14 222 254" role="img" aria-label="Stamford University Bangladesh" className="h-10 w-9 shrink-0 rounded-lg bg-[#262163]">
             <image href="/stamford-logo.svg" width="731" height="282" />
           </svg>
           <div className="min-w-0 leading-tight">
-            <p className="text-[13px] font-semibold lg:whitespace-nowrap">Routine Committee</p>
-            <p className="truncate text-[11px] text-muted-foreground">Stamford University</p>
+            <p className="text-sm font-semibold lg:whitespace-nowrap">Routine Committee</p>
+            <p className="mt-1 truncate text-xs text-muted-foreground">Stamford University</p>
           </div>
         </div>
         {nav}
@@ -131,16 +142,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
-      <aside className="sticky top-0 hidden h-dvh w-56 shrink-0 overflow-y-auto border-r bg-sidebar p-3 lg:block print:hidden">
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 overflow-y-auto border-r bg-sidebar p-4 lg:block print:hidden">
         {sidebar}
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/95 px-4 md:px-8 backdrop-blur print:hidden">
+        <header className="sticky top-0 z-20 flex h-16 items-center gap-2 sm:gap-4 border-b bg-background/95 px-4 md:px-8 backdrop-blur print:hidden">
           <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger render={<Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open menu" />}>
               <Menu />
             </SheetTrigger>
-            <SheetContent side="left" className="gap-0 overflow-y-auto bg-sidebar p-3 sm:max-w-xs">
+            <SheetContent side="left" className="gap-0 data-[side=left]:w-72 overflow-y-auto bg-sidebar p-4 sm:max-w-xs">
               <SheetTitle className="sr-only">Navigation</SheetTitle>
               {sidebar}
             </SheetContent>
@@ -157,7 +168,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <LogOut />
           </Button>
         </header>
-        <main className="min-w-0 flex-1 p-4 md:p-8 print:p-0">
+        <main className="min-w-0 flex-1 p-4 sm:p-6 md:p-8 xl:p-10 print:p-0">
           {allowed ? children : <p className="text-sm text-muted-foreground">Your account does not have access to this page.</p>}
         </main>
       </div>

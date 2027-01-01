@@ -109,7 +109,7 @@ export default function AssistantPage() {
   }
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-5.5rem)] md:h-[calc(100dvh-7.5rem)] max-w-5xl flex-col gap-3">
+    <div className="mx-auto flex h-[calc(100dvh-6rem)] md:h-[calc(100dvh-8rem)] xl:h-[calc(100dvh-9rem)] max-w-5xl flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">AI Scheduling Assistant</h1>
@@ -128,7 +128,7 @@ export default function AssistantPage() {
         </div>
       </div>
       <Card className="min-h-52 flex-1">
-        <CardContent className="h-full space-y-4 overflow-y-auto p-4">
+        <CardContent className="h-full space-y-6 overflow-y-auto px-4 sm:px-6">
           {msgs.length === 0 && (
             <div className="py-6 text-center text-sm text-muted-foreground">
               <Bot className="mx-auto mb-2 size-8" />
@@ -185,9 +185,9 @@ export default function AssistantPage() {
           <div ref={endRef} />
         </CardContent>
       </Card>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-2">
         {EXAMPLES.map((e) => (
-          <button key={e} onClick={() => send(e)} disabled={busy} className="rounded-full border bg-background px-3 py-1 text-xs hover:bg-muted disabled:opacity-50">
+          <button key={e} onClick={() => send(e)} disabled={busy} className="rounded-full border bg-background px-4 py-2 text-sm hover:bg-muted disabled:opacity-50">
             {e}
           </button>
         ))}

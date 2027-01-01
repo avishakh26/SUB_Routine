@@ -73,7 +73,7 @@ export default function Dashboard() {
         )}
       </div>
 
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
         {tiles.map((t) => (
           <Link key={t.label} href={t.href}>
             <Card className="h-full transition hover:-translate-y-0.5 hover:ring-primary/60">
@@ -102,18 +102,18 @@ export default function Dashboard() {
           </CardHeader>
           {pm && (
             <CardContent className="space-y-6">
-              <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-center">
                 <div className="rounded-xl bg-emerald-50 px-2 py-4">
                   <p className="text-xl font-semibold text-emerald-700">{pm.total_conflicts}</p>
-                  <p className="text-[11px] text-muted-foreground">conflicts</p>
+                  <p className="text-xs text-muted-foreground">conflicts</p>
                 </div>
                 <div className="rounded-xl bg-accent px-2 py-4">
                   <p className="text-xl font-semibold text-accent-foreground">{pm.room_utilization_used_rooms}%</p>
-                  <p className="text-[11px] text-muted-foreground">utilisation of used rooms</p>
+                  <p className="text-xs text-muted-foreground">utilisation of used rooms</p>
                 </div>
                 <div className="rounded-xl bg-amber-50 px-2 py-4">
                   <p className="text-xl font-semibold text-amber-700">{pm.avg_student_idle_hours_per_week}h</p>
-                  <p className="text-[11px] text-muted-foreground">avg student idle/week</p>
+                  <p className="text-xs text-muted-foreground">avg student idle/week</p>
                 </div>
               </div>
               <div>

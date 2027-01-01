@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 export function Bars({ data, unit = "", max }: { data: Record<string, number>; unit?: string; max?: number }) {
   const m = max ?? Math.max(1, ...Object.values(data));
   return (
-    <div className="space-y-1">
+    <div className="space-y-2">
       {Object.entries(data).map(([k, v]) => (
         <div key={k} className="flex items-center gap-2 text-xs">
           <span className="w-28 shrink-0 truncate text-muted-foreground" title={k}>
@@ -35,7 +35,7 @@ export function MetricsPanel({ metrics }: { metrics: Metrics }) {
           <BarChart3 className="size-4" /> Quality metrics
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-3 text-xs">
+      <CardContent className="space-y-5 text-sm">
         <div className="grid grid-cols-2 gap-2">
           <Stat label="Classes" value={`${metrics.classes_scheduled}/${metrics.sessions_required}`} />
           <Stat label="Room utilisation" value={`${metrics.room_utilization}%`} />
@@ -60,7 +60,7 @@ export function MetricsPanel({ metrics }: { metrics: Metrics }) {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md bg-muted/60 p-2">
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="text-sm font-semibold tabular-nums">{value}</p>
     </div>
   );
@@ -138,7 +138,7 @@ export function ComparisonTable({ options, onOpen }: { options: RoutineSummary[]
               <td />
               {options.map((o) => (
                 <td key={o.routine_id} className="p-3">
-                  <button onClick={() => onOpen(o)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-primary/90">
+                  <button onClick={() => onOpen(o)} className="rounded-md bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90">
                     Open in editor →
                   </button>
                 </td>

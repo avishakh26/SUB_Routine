@@ -60,7 +60,7 @@ export default function GeneratePage() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-7">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Generate &amp; Compare</h1>
         <p className="text-sm text-muted-foreground">
@@ -72,7 +72,7 @@ export default function GeneratePage() {
           <CardTitle>Scope &amp; strategies</CardTitle>
           <CardDescription>Each strategy is a different optimisation objective over the same mandatory constraints.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-5">
+        <CardContent className="space-y-7">
           <div>
             <Label className="mb-2 block">Batches</Label>
             <div className="flex flex-wrap gap-2">
@@ -82,26 +82,26 @@ export default function GeneratePage() {
                   disabled={busy}
                   aria-pressed={selBatches.includes(b.id)}
                   onClick={() => setSelBatches((s) => toggle(s, b.id))}
-                  className={`rounded-full border px-3 py-1 text-sm ${selBatches.includes(b.id) ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
+                  className={`rounded-full border px-4 py-2 text-sm ${selBatches.includes(b.id) ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
                 >
                   {b.code} <span className="opacity-70">({b.student_count})</span>
                 </button>
               ))}
             </div>
           </div>
-          <div className="grid gap-2 md:grid-cols-2">
+          <div className="grid gap-4 md:grid-cols-2">
             {strategies.map((s) => (
-              <label key={s.key} className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${selStrats.includes(s.key) ? "border-primary bg-accent" : ""}`}>
-                <input disabled={busy} type="checkbox" className="mt-1 size-4" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
+              <label key={s.key} className={`flex cursor-pointer gap-3 rounded-xl border p-4 sm:p-5 ${selStrats.includes(s.key) ? "border-primary bg-accent" : ""}`}>
+                <input disabled={busy} type="checkbox" className="mt-1 size-4 shrink-0" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
                 <span>
                   <span className="block text-sm font-medium">{s.label}</span>
-                  <span className="text-xs text-muted-foreground">{s.description}</span>
+                  <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">{s.description}</span>
                 </span>
               </label>
             ))}
           </div>
           <div className="flex flex-wrap items-end gap-4">
-            <div className="space-y-1">
+            <div className="space-y-2">
               <Label htmlFor="tl">Search time per option (1–120 s)</Label>
               <Input id="tl" disabled={busy} type="number" step="any" min={1} max={120} value={timeLimit} onChange={(e) => setTimeLimit(e.target.value)} className="w-32" />
             </div>

@@ -228,7 +228,7 @@ export function ResourceManager({
   const writable = can(writeRole);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
@@ -236,8 +236,8 @@ export function ResourceManager({
         </div>
         <div className="flex max-w-full items-center gap-2">
           <div className="relative min-w-0">
-            <Search className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
-            <Input aria-label={`Search ${title}`} placeholder="Search…" className="w-56 max-w-full pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
+            <Input aria-label={`Search ${title}`} placeholder="Search…" className="w-56 max-w-full pl-10" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {writable && (
             <Button onClick={() => openForm(null)}>
@@ -274,12 +274,12 @@ export function ResourceManager({
                 {visible.map((r) => (
                   <TableRow key={r.id}>
                     {tableFields.map((f) => (
-                      <TableCell key={f.name} className="max-w-xs truncate">
+                      <TableCell key={f.name} className="max-w-xs whitespace-normal break-words">
                         {display(f, r)}
                       </TableCell>
                     ))}
                     {writable && (
-                      <TableCell className="text-right">
+                      <TableCell className="text-right [&>button+button]:ml-1">
                         <Button variant="ghost" size="icon-sm" onClick={() => openForm(r)} aria-label="Edit">
                           <Pencil />
                         </Button>
@@ -302,7 +302,7 @@ export function ResourceManager({
             <DialogTitle>{editing?.id ? "Edit" : "Add"} {singular(title).toLowerCase()}</DialogTitle>
             <DialogDescription>Fields marked * are required.</DialogDescription>
           </DialogHeader>
-          <div className="grid grid-cols-1 gap-3">
+          <div className="grid grid-cols-1 gap-5">
             {formFields.map((f) => (
               <FieldInput key={f.name} field={f} value={form[f.name]} options={f.type === "select" || f.type === "multiselect" ? optionsFor(f, form) : undefined} onChange={(v) => setForm((s) => ({ ...s, [f.name]: v }))} />
             ))}
@@ -346,7 +346,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
     case "multiselect": {
       const sel: string[] = ((value as unknown[]) ?? []).map(String);
       input = options?.length ? (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-2">
           {options.map((o) => {
             const on = sel.includes(String(o.value));
             return (
@@ -355,7 +355,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
                 type="button"
                 aria-pressed={on}
                 onClick={() => onChange(on ? sel.filter((x) => x !== String(o.value)) : [...sel, String(o.value)])}
-                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
+                className={`rounded-md border px-3 py-2 text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
               >
                 {o.label}
               </button>
@@ -377,7 +377,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
     case "days": {
       const sel: number[] = value ?? [];
       input = (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-2">
           {[6, 0, 1, 2, 3, 4, 5].map((d) => {
             const on = sel.includes(d);
             return (
@@ -386,7 +386,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
                 type="button"
                 aria-pressed={on}
                 onClick={() => onChange(on ? sel.filter((x) => x !== d) : [...sel, d])}
-                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
+                className={`rounded-md border px-3 py-2 text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
               >
                 {DAY_SHORT[d]}
               </button>
@@ -418,7 +418,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
       input = <Input id={id} value={value ?? ""} onChange={(e) => onChange(e.target.value)} placeholder={f.placeholder} />;
   }
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       {f.type !== "checkbox" || f.help ? label : null}
       {input}
       {f.help && f.type !== "checkbox" && <p className="text-xs text-muted-foreground">{f.help}</p>}

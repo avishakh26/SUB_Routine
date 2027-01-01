@@ -135,12 +135,12 @@ export function RoutineViewer({
   const anyFilter = fBatch || fFaculty || fRoom || fDay || fSem;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs className="min-w-0 max-w-full print:hidden" value={view} onValueChange={(v) => setView(v as ViewMode)}>
-          <TabsList aria-label="Timetable view" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
+          <TabsList aria-label="Timetable view" className="max-w-full flex-wrap gap-1 p-1 group-data-horizontal/tabs:h-auto">
             {(Object.keys(VIEW_LABELS) as ViewMode[]).map((v) => (
-              <TabsTrigger className="h-auto min-h-7" key={v} value={v}>
+              <TabsTrigger className="h-auto min-h-10 px-3" key={v} value={v}>
                 {VIEW_LABELS[v]}
               </TabsTrigger>
             ))}
@@ -148,7 +148,7 @@ export function RoutineViewer({
         </Tabs>
         <Legend />
       </div>
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-2 print:hidden">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-background p-4 print:hidden">
         <Filter className="ml-1 size-4 text-muted-foreground" />
         <NativeSelect className="w-36" value={fBatch} onChange={(e) => setFBatch(e.target.value)} aria-label="Filter by batch">
           <option value="">All batches</option>
@@ -209,9 +209,9 @@ export function RoutineViewer({
         </span>
       </div>
       {sections.map((s) => (
-        <section key={s.key} className="space-y-1.5 break-inside-avoid">
+        <section key={s.key} className="space-y-3 break-inside-avoid">
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <h3 className="font-semibold">{s.title}</h3>
+            <h3 className="text-lg font-semibold">{s.title}</h3>
             {s.subtitle && <span className="text-xs text-muted-foreground">{s.subtitle}</span>}
           </div>
           <TimetableGrid grid={grid} rows={s.rows} show={s.show} editable={editable} onDropClass={onDropClass} onClassClick={onClassClick} selectedKeys={highlight} compact={view === "master"} />
