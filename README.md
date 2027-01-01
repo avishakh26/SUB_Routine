@@ -159,6 +159,12 @@ keeps unaffected classes fixed. Publishing re-validates and refuses a routine wi
 
 Set `ANTHROPIC_API_KEY` to let Claude parse free-form wording. Otherwise the rule-based parser handles these patterns.
 
+To check the live integration, set the key in the ignored `backend/.env` file, leave
+`LLM_ENABLED` enabled, and run `python -m tests.live_claude` from `backend/` in the
+project virtual environment. This makes billable Anthropic requests using only a
+fresh in-memory demo catalog. Offline fallback fails the live checks. The normal
+pytest suite uses simulated HTTP responses and does not require a key.
+
 ## Tests
 
 Backend (uses the `routine_test` Postgres database if it exists, otherwise in-memory SQLite):

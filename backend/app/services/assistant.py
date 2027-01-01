@@ -12,6 +12,9 @@ import logging
 import os
 import re
 from difflib import SequenceMatcher
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,63 +29,40 @@ from . import routines as rs
 
 log = logging.getLogger(__name__)
 
-ACTION_TYPES = [
-    "generate",
-    "add_constraint",
-    "remove_constraint",
-    "move_class",
-    "add_break",
-    "regenerate",
-    "list_constraints",
-    "explain",
-    "help",
-]
-CONSTRAINT_KINDS = [
-    "faculty_unavailable",
-    "batch_no_class_after",
-    "batch_no_class_before",
-    "batch_day_off",
-    "pin_course_day",
-    "avoid_course_day",
-    "room_unavailable",
-    "max_daily_hours_batch",
-]
 
-_nullable = lambda t: {"type": [t, "null"]}  # noqa: E731
-ACTION_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "actions": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "type": {"type": "string", "enum": ACTION_TYPES},
-                    "constraint_kind": {"type": ["string", "null"], "enum": CONSTRAINT_KINDS + [None]},
-                    "batches": {"type": "array", "items": {"type": "string"}},
-                    "faculty": _nullable("string"),
-                    "course": _nullable("string"),
-                    "room": _nullable("string"),
-                    "day": _nullable("string"),
-                    "start": _nullable("string"),
-                    "end": _nullable("string"),
-                    "time": _nullable("string"),
-                    "duration_minutes": _nullable("integer"),
-                    "count": _nullable("integer"),
-                    "hours": _nullable("number"),
-                    "constraint_id": _nullable("integer"),
-                },
-                "required": [
-                    "type", "constraint_kind", "batches", "faculty", "course", "room", "day", "start", "end",
-                    "time", "duration_minutes", "count", "hours", "constraint_id",
-                ],
-                "additionalProperties": False,
-            },
-        },
-    },
-    "required": ["actions"],
-    "additionalProperties": False,
-}
+class ParsedAction(BaseModel):
+    """Use the same strict schema for the provider request and its response."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    type: Literal[
+        "generate", "add_constraint", "remove_constraint", "move_class", "add_break",
+        "regenerate", "list_constraints", "explain", "help",
+    ]
+    constraint_kind: Literal[
+        "faculty_unavailable", "batch_no_class_after", "batch_no_class_before",
+        "batch_day_off", "pin_course_day", "avoid_course_day", "room_unavailable",
+        "max_daily_hours_batch",
+    ] | None
+    batches: list[str]
+    faculty: str | None
+    course: str | None
+    room: str | None
+    day: str | None
+    start: str | None
+    end: str | None
+    time: str | None
+    duration_minutes: int | None
+    count: int | None
+    hours: float | None
+    constraint_id: int | None
+
+
+class ParsedInstruction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    actions: list[ParsedAction]
+
+
+ACTION_SCHEMA = ParsedInstruction.model_json_schema()
 
 SYSTEM_PROMPT = """You translate a university routine-committee member's instruction into structured scheduling actions.
 You never produce timetables yourself; a deterministic solver does that.
@@ -94,7 +74,7 @@ Action types:
   batch_no_class_before (batches, time), batch_day_off (batches, day), pin_course_day (course, batches, day, optional start),
   avoid_course_day (course, batches, day), room_unavailable (room, day, optional start/end), max_daily_hours_batch (batches, hours).
 - move_class: move a specific course of a batch to a day and optional start time.
-- add_break: a new university-wide break; duration_minutes, optional start time and day.
+- add_break: duration_minutes, optional start time and day. Include any named batch codes in batches. Empty batches means university-wide.
 - regenerate: re-run the solver on the current routine.
 - remove_constraint: delete rule `constraint_id`.
 - list_constraints, explain (explain conflicts of the current routine), help.
@@ -227,6 +207,21 @@ def _blank(t: str, **kw) -> dict:
     return d
 
 
+def _time_window(text: str) -> tuple[str | None, str | None]:
+    """Preserve invalid times so dispatch rejects them instead of widening a closure."""
+    def value(raw: str) -> str:
+        return parse_time(raw) or raw.strip()
+
+    span = re.search(r"(?:from|between)\s+" + TIME_RE + r"\s*(?:-|to|and|–)\s*" + TIME_RE, text)
+    if span:
+        return value(span.group(1)), value(span.group(2))
+    after = re.search(r"\b(?:after|from)\s+" + TIME_RE, text)
+    before = re.search(r"\b(?:before|until)\s+" + TIME_RE, text)
+    start = value(after.group(1)) if after else ("12:00" if "afternoon" in text else None)
+    end = value(before.group(1)) if before else ("12:00" if "morning" in text else None)
+    return start, end
+
+
 def _rule_parse_one(s: str, cat: Catalog) -> list[dict]:
     t = s.lower()
     batch_codes = [b.code for b in cat.batches if re.search(r"(?<!\d)" + re.escape(b.code.lower()) + r"(?!\d)", t)]
@@ -267,21 +262,7 @@ def _rule_parse_one(s: str, cat: Catalog) -> list[dict]:
     fac = cat.faculty_in_text(s)
     # faculty unavailability
     if fac and re.search(r"\b(unavailable|not available|absent|on leave|can ?not teach|can't teach|cannot|busy|away)\b", t):
-        start = end = None
-        rng = re.search(r"(?:from|between)\s+" + TIME_RE + r"\s*(?:-|to|and|–)\s*" + TIME_RE, t)
-        if rng:
-            start, end = parse_time(rng.group(1)), parse_time(rng.group(2))
-        else:
-            aft = re.search(r"\bafter\s+" + TIME_RE, t)
-            bef = re.search(r"\bbefore\s+" + TIME_RE, t)
-            if aft:
-                start = parse_time(aft.group(1))
-            if bef:
-                end = parse_time(bef.group(1))
-            if "morning" in t:
-                end = "12:00"
-            if "afternoon" in t:
-                start = "12:00"
+        start, end = _time_window(t)
         return [_blank("add_constraint", constraint_kind="faculty_unavailable", faculty=fac.name, day=day, start=start, end=end)]
 
     # batch time restrictions
@@ -307,10 +288,12 @@ def _rule_parse_one(s: str, cat: Catalog) -> list[dict]:
         b = cat.batch(batch_codes[0]) if batch_codes else None
         ca = cat.course_in_text(s, b)
         at = re.search(r"\b(?:at|from)\s+" + TIME_RE, t)
-        return [_blank("move_class", batches=batch_codes, course=ca.course.code if ca else None, day=day, start=parse_time(at.group(1)) if at else None)]
+        return [_blank("move_class", batches=batch_codes, course=ca.course.code if ca else None, day=day, start=(parse_time(at.group(1)) or at.group(1).strip()) if at else None)]
     if re.search(r"\b(room|lab)\b", t) and re.search(r"\b(unavailable|maintenance|closed|out of service)\b", t):
         rm2 = re.search(r"\broom\s+(\w+)", t)
-        return [_blank("add_constraint", constraint_kind="room_unavailable", room=rm2.group(1) if rm2 else None, day=day)]
+        start, end = _time_window(t)
+        return [_blank("add_constraint", constraint_kind="room_unavailable",
+                       room=rm2.group(1) if rm2 else None, day=day, start=start, end=end)]
     if re.search(r"\b(help|what can you)\b", t):
         return [_blank("help")]
     return [_blank("help")]
@@ -356,17 +339,21 @@ def llm_parse(text: str, cat: Catalog, sess: m.AcademicSession) -> list[dict] | 
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": ACTION_SCHEMA}},
             messages=[{"role": "user", "content": f"University data: {_catalog_context(cat, sess)}\n\nInstruction: {text}"}],
         )
-        if resp.stop_reason in ("refusal", "max_tokens"):
-            return None
-        raw = next((b.text for b in resp.content if b.type == "text"), None)
-        if not raw:
-            return None
-        data = json.loads(raw)
-        acts = data.get("actions") or []
-        return [a for a in acts if a.get("type") in ACTION_TYPES] or None
-    except Exception as exc:  # noqa: BLE001 — any LLM failure falls back to the deterministic parser
-        log.warning("LLM parse failed, using rule parser: %s", exc)
+    except Exception as exc:  # Provider unavailable: retain offline support.
+        log.warning("LLM request failed, using rule parser: %s", type(exc).__name__)
         return None
+    # A received refusal or incomplete plan must not be reinterpreted as a
+    # different set of commands by the offline parser.
+    if resp.stop_reason != "end_turn":
+        raise rs.RoutineError("Claude did not complete the request. No changes were made.", 422)
+    raw = next((b.text for b in resp.content if b.type == "text"), "")
+    try:
+        plan = ParsedInstruction.model_validate_json(raw)
+    except ValidationError:
+        raise rs.RoutineError("Claude returned an invalid action plan. No changes were made.", 422) from None
+    if not plan.actions:
+        raise rs.RoutineError("Claude returned an empty action plan. No changes were made.", 422)
+    return [action.model_dump() for action in plan.actions]
 
 
 def llm_explain(summary: str, facts: dict) -> str | None:
@@ -387,11 +374,11 @@ def llm_explain(summary: str, facts: dict) -> str | None:
             "then list the concrete fixes given. Use only the facts provided; never invent rooms, people or times.",
             messages=[{"role": "user", "content": f"{summary}\n\nFacts (JSON): {json.dumps(facts)[:6000]}"}],
         )
-        if resp.stop_reason == "refusal":
+        if resp.stop_reason != "end_turn":
             return None
         return next((b.text for b in resp.content if b.type == "text"), None)
     except Exception as exc:  # noqa: BLE001
-        log.warning("LLM explain failed: %s", exc)
+        log.warning("LLM explain failed: %s", type(exc).__name__)
         return None
 
 
