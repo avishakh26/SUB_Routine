@@ -52,10 +52,10 @@ export default function RoutinesPage() {
           <GitCompare /> Compare selected ({selected.length})
         </Button>
       </div>
-      <Card>
+      <Card className="py-0">
         <CardContent className="p-0">
-          <Table>
-            <TableHeader>
+          <Table className="max-xl:block">
+            <TableHeader className="max-xl:sr-only">
               <TableRow>
                 <TableHead className="w-8" />
                 <TableHead>Routine</TableHead>
@@ -68,7 +68,7 @@ export default function RoutinesPage() {
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="max-xl:block">
               {rows.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
@@ -77,23 +77,23 @@ export default function RoutinesPage() {
                 </TableRow>
               )}
               {rows.map((r) => (
-                <TableRow key={r.routine_id}>
+                <TableRow key={r.routine_id} className="max-xl:grid max-xl:grid-cols-[auto_minmax(0,1fr)] max-xl:gap-3 max-xl:p-4 max-xl:[&>td]:p-0 max-xl:[&>td]:whitespace-normal">
                   <TableCell>
-                    <input type="checkbox" aria-label={"Compare " + r.name} className="size-4" checked={sel.includes(r.routine_id)} onChange={() => { setCmp(null); setSel((s) => (s.includes(r.routine_id) ? s.filter((x) => x !== r.routine_id) : [...s, r.routine_id])); }} />
+                    <input type="checkbox" aria-label={"Compare " + r.name} className="size-5" checked={sel.includes(r.routine_id)} onChange={() => { setCmp(null); setSel((s) => (s.includes(r.routine_id) ? s.filter((x) => x !== r.routine_id) : [...s, r.routine_id])); }} />
                   </TableCell>
-                  <TableCell className="font-medium">
+                  <TableCell className="font-medium whitespace-normal [overflow-wrap:anywhere]">
                     #{r.routine_id} {r.name}
                     {r.batch_codes?.length ? <span className="block text-xs text-muted-foreground">Batches {r.batch_codes.join(", ")}</span> : null}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-xl:col-span-2 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-1"><span className="mr-auto text-muted-foreground xl:hidden">Status</span>
                     <Badge variant={r.status === "published" ? "default" : "secondary"} className="capitalize">
                       {r.status}
                     </Badge>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-xl:col-span-2 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-1"><span className="mr-auto text-muted-foreground xl:hidden">Version</span>
                     v{r.version_no} <span className="text-xs text-muted-foreground">({r.versions} total)</span>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="max-xl:col-span-2 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-1"><span className="mr-auto text-muted-foreground xl:hidden">Validation</span>
                     {r.is_valid ? (
                       <span className="flex items-center gap-1 text-emerald-700">
                         <CheckCircle2 className="size-4" /> Conflict-free
@@ -104,10 +104,10 @@ export default function RoutinesPage() {
                       </span>
                     )}
                   </TableCell>
-                  <TableCell>{r.metrics.room_utilization}%</TableCell>
-                  <TableCell>{r.metrics.avg_student_idle_hours_per_week} h/wk</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{r.created_at ? new Date(r.created_at).toLocaleString() : ""}</TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="max-xl:col-span-2 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-1"><span className="mr-auto text-muted-foreground xl:hidden">Room use</span>{r.metrics.room_utilization}%</TableCell>
+                  <TableCell className="max-xl:col-span-2 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-1"><span className="mr-auto text-muted-foreground xl:hidden">Average idle time</span>{r.metrics.avg_student_idle_hours_per_week} h/wk</TableCell>
+                  <TableCell className="max-xl:col-span-2 max-xl:flex max-xl:flex-wrap max-xl:items-center max-xl:gap-1"><span className="mr-auto text-muted-foreground xl:hidden">Created</span>{r.created_at ? new Date(r.created_at).toLocaleString() : ""}</TableCell>
+                  <TableCell className="text-right max-xl:col-span-2 max-xl:space-x-2">
                     <Button
                       size="sm"
                       variant="ghost"
@@ -119,7 +119,7 @@ export default function RoutinesPage() {
                       <ExternalLink /> Open
                     </Button>
                     {can("committee") && r.status !== "published" && (
-                      <Button size="icon-sm" variant="ghost" onClick={() => remove(r)} aria-label="Delete">
+                      <Button size="icon-sm" variant="ghost" onClick={() => remove(r)} title="Delete routine" aria-label={`Delete routine ${r.routine_id}`}>
                         <Trash2 className="text-destructive" />
                       </Button>
                     )}

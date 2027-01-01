@@ -25,7 +25,7 @@ from ..schemas import constraint_error
 from ..scheduler.builder import current_session
 from ..scheduler.problem import DAY_NAMES, to_hhmm, to_min
 from ..scheduler.solver import STRATEGIES
-from . import routines as rs
+from . import records, routines as rs
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ class ParsedAction(BaseModel):
 
 class ParsedInstruction(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    actions: list[ParsedAction]
+    actions: list[ParsedAction | records.RecordAction]
 
 
 ACTION_SCHEMA = ParsedInstruction.model_json_schema()
@@ -80,7 +80,7 @@ Action types:
 - list_constraints, explain (explain conflicts of the current routine), help.
 
 Times are 24h "HH:MM" (3 PM -> "15:00"). Days are full English names. Copy faculty/course/room names as written.
-A message may contain several actions; return them in order."""
+A message may contain several actions; return them in order.""" + records.PROMPT
 
 
 # ============================================================================ helpers
@@ -329,7 +329,7 @@ def llm_parse(text: str, cat: Catalog, sess: m.AcademicSession) -> list[dict] | 
     try:
         import anthropic
 
-        client = anthropic.Anthropic()
+        client = anthropic.Anthropic(timeout=10.0, max_retries=0)
         resp = client.beta.messages.create(
             model=get_settings().anthropic_model,
             max_tokens=4000,
@@ -363,7 +363,7 @@ def llm_explain(summary: str, facts: dict) -> str | None:
     try:
         import anthropic
 
-        client = anthropic.Anthropic()
+        client = anthropic.Anthropic(timeout=10.0, max_retries=0)
         resp = client.beta.messages.create(
             model=get_settings().anthropic_model,
             max_tokens=1500,
@@ -400,8 +400,20 @@ class Assistant:
 
     # ---------------------------------------------------------------- entry
     def handle(self, text: str) -> dict:
-        actions = llm_parse(text, self.cat, self.sess)
-        parser = "llm"
+        # Answer common read-only questions locally even during a provider outage.
+        query = text.lower().strip().rstrip("?.!")
+        if query in {"list batches", "show batches", "how many students", "how many batches"}:
+            actions = [{"type": "batch_summary"}]
+        elif query in {"help", "what can you do", "hello", "hi"}:
+            actions = [_blank("help")]
+        else:
+            actions = None
+        if record := records.local_record(text):
+            actions = [record]
+        local = actions is not None
+        if not local:
+            actions = llm_parse(text, self.cat, self.sess)
+        parser = "rules" if local else "llm"
         if actions is None:
             actions = rule_parse(text, self.cat)
             parser = "rules"
@@ -411,6 +423,18 @@ class Assistant:
         needs_regen = False
         affected_fac: set[int] = set()
         affected_batch: set[int] = set()
+        record_actions = [a for a in actions if "resource" in a]
+        if record_actions:
+            if len(record_actions) != len(actions):
+                raise rs.RoutineError("Send catalog edits separately from scheduling commands.", 422)
+            for a in actions:
+                if a["type"] == "delete_record" and (len(actions) != 1 or records.local_record(text) != a):
+                    raise rs.RoutineError("To delete one record, send Delete <resource> #ID.", 422)
+                replies.append(records.execute(self.db, self.user, a))
+                self.result["actions"].append({"type": a["type"], "resource": a["resource"]})
+            if any(a["type"] != "list_records" for a in actions):
+                replies.append("Regenerate the routine to apply catalog changes to the schedule.")
+            actions = []
         for a in actions:
             try:
                 reply, regen, fac_ids, batch_ids = self._dispatch(a)
@@ -474,7 +498,18 @@ class Assistant:
             return "Active rules:\n" + "\n".join(f"- #{c.id} {c.description}" for c in rows), False, set(), set()
         if t == "explain":
             return self._explain(), False, set(), set()
-        return HELP_TEXT, False, set(), set()
+        if t == "batch_summary":
+            batches = self.cat.batches
+            lines = [f"**{len(batches)} batches** with **{sum(b.student_count for b in batches)} students**"]
+            for batch in sorted(batches, key=lambda b: b.code):
+                sections = ", ".join(f"{s.name} ({s.student_count})" for s in batch.sections)
+                lines.append(f"- Batch {batch.code}: {batch.student_count} students" + (f" · {sections}" if sections else ""))
+            return "\n".join(lines), False, set(), set()
+        examples = ["List rooms", "Set room #1 capacity to 60", "Create course CS101 named Programming", "List faculty", "List courses", "List batches", "List rules", "Explain the conflicts"]
+        if self.cat.batches:
+            code = min(b.code for b in self.cat.batches)
+            examples.extend([f"Generate one routine for batch {code}", f"Batch {code} should not have classes after 3 PM"])
+        return "I can help with scheduling. Try one of these requests:\n- " + "\n- ".join(examples), False, set(), set()
 
     # ---------------------------------------------------------------- actions
     def _generate(self, a: dict) -> str:
@@ -487,7 +522,11 @@ class Assistant:
             return f"⚠️ Unknown batch(es): {', '.join(unknown)}. Known batches: {', '.join(b.code for b in self.cat.batches)}."
         n = a.get("count") or 4
         strategies = list(STRATEGIES)[: max(1, min(4, n))]
-        out = rs.generate_options(self.db, user_id=self.uid, batch_ids=batch_ids or None, strategies=strategies, time_limit=self.time_limit, name_prefix="Assistant routine")
+        limit = self.time_limit
+        if limit is None and len(batch_ids or self.cat.batches) >= 8:
+            limit = max(20, get_settings().solver_time_limit)
+        out = rs.generate_options(self.db, user_id=self.uid, batch_ids=batch_ids or None,
+                                  strategies=strategies, time_limit=limit, name_prefix="Assistant routine")
         self.result["run_key"] = out["run_key"]
         self.result["options"] = out["options"]
         scope = ", ".join(codes) if codes else "all batches"
@@ -724,14 +763,3 @@ class Assistant:
 def _ampm(hhmm: str) -> str:
     h, mi = map(int, hhmm.split(":"))
     return f"{(h - 1) % 12 + 1}:{mi:02d} {'PM' if h >= 12 else 'AM'}"
-
-
-HELP_TEXT = """I can help with commands like:
-- "Generate routines for batches 881, 882, 883 and 884"
-- "Generate three alternative routines"
-- "Faculty X is unavailable on Monday"
-- "Move the Database Lab of batch 882 to Wednesday"
-- "Batch 883 should not have classes after 3 PM"
-- "Add another 30-minute break"
-- "List rules" / "Remove rule #3" / "Explain the conflicts" / "Regenerate"
-Every routine is produced and checked by the deterministic solver."""

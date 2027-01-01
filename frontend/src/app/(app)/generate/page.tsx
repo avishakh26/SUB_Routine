@@ -67,17 +67,17 @@ export default function GeneratePage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Generate &amp; Compare</h1>
         <p className="text-sm text-muted-foreground">
-          The CP-SAT engine solves one university-wide master schedule across all selected batches, shared faculty and shared rooms, then validates every option independently.
+          Choose batches and compare schedules. Each option is checked for class, faculty and room conflicts.
         </p>
       </div>
       <Card>
         <CardHeader>
           <CardTitle>Scope &amp; strategies</CardTitle>
-          <CardDescription>Each strategy is a different optimisation objective over the same mandatory constraints.</CardDescription>
+          <CardDescription>Choose what to prioritise. Every strategy follows the same scheduling rules.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-7">
           <div>
-            <Label className="mb-2 block">Batches</Label>
+            <p className="mb-3 text-sm font-medium">Batches <span className="font-normal text-muted-foreground">(student count)</span></p>
             <div className="flex flex-wrap gap-2">
               {batches.map((b) => (
                 <button
@@ -85,9 +85,9 @@ export default function GeneratePage() {
                   disabled={busy}
                   aria-pressed={selBatches.includes(b.id)}
                   onClick={() => setSelBatches((s) => toggle(s, b.id))}
-                  className={`rounded-full border px-4 py-2 text-sm ${selBatches.includes(b.id) ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
+                  className={`min-h-11 rounded-full border px-4 py-2 text-sm font-medium transition-colors hover:border-primary ${selBatches.includes(b.id) ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
                 >
-                  {b.code} <span className="opacity-70">({b.student_count})</span>
+                  {b.code} <span className="opacity-90">({b.student_count})</span>
                 </button>
               ))}
             </div>
@@ -95,7 +95,7 @@ export default function GeneratePage() {
           <div className="grid gap-4 md:grid-cols-2">
             {strategies.map((s) => (
               <label key={s.key} className={`flex cursor-pointer gap-3 rounded-xl border p-4 sm:p-5 ${selStrats.includes(s.key) ? "border-primary bg-accent" : ""}`}>
-                <input disabled={busy} type="checkbox" className="mt-1 size-4 shrink-0" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
+                <input disabled={busy} type="checkbox" className="mt-0.5 size-5 shrink-0" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
                 <span>
                   <span className="block text-sm font-medium">{s.label}</span>
                   <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">{s.description}</span>

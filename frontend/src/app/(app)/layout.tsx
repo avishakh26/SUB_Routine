@@ -1,5 +1,6 @@
 "use client";
 
+import { AssistantChat } from "@/components/assistant-chat";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -68,6 +69,7 @@ function PendingRoute({ children }: { children: React.ReactNode }) {
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout, can } = useAuth();
   const pathname = usePathname();
+  const [chatOpen, setChatOpen] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -110,11 +112,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setOpen(false)}
                   className={cn(
-                    "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-sidebar-foreground transition-colors hover:bg-secondary",
+                    "flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-sidebar-foreground transition-colors hover:bg-secondary",
                     active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-primary/40 hover:bg-sidebar-accent",
                   )}
                 >
-                  <i.icon className="size-4 shrink-0" />
+                  <i.icon className="size-[18px] shrink-0" />
                   {i.label}
                 </Link>
               );
@@ -156,8 +158,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               {sidebar}
             </SheetContent>
           </Sheet>
+          {can("committee") && pathname !== "/assistant" && (
+            <Sheet open={chatOpen} onOpenChange={setChatOpen}>
+              <SheetTrigger render={<Button variant="outline" aria-label="Ask assistant" className="max-sm:size-11 max-sm:p-0" />}>
+                <Bot /><span className="hidden sm:inline">Ask assistant</span>
+              </SheetTrigger>
+              <SheetContent className="data-[side=right]:w-full sm:max-w-xl p-4 sm:p-6 overflow-y-auto">
+                <SheetTitle className="pr-10 text-lg">Scheduling assistant</SheetTitle>
+                <AssistantChat onOpenRoutine={() => setChatOpen(false)} />
+              </SheetContent>
+            </Sheet>
+          )}
           <div className="flex-1" />
-          <div className="min-w-0 text-right text-sm leading-tight">
+          <div className="min-w-0 text-right text-sm leading-snug">
             <p className="truncate font-medium" title={user.full_name}>{user.full_name}</p>
             <p className="truncate text-xs text-muted-foreground" title={user.email}>{user.email}</p>
           </div>

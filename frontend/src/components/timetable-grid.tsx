@@ -98,7 +98,7 @@ export function TimetableGrid({
             >
               <div className="sticky left-0 z-[2] flex flex-col justify-center border-r bg-sidebar px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
                 <span className="font-semibold">{row.label}</span>
-                {row.sublabel && <span className="text-[10px] text-muted-foreground">{row.sublabel}</span>}
+                {row.sublabel && <span className="text-xs text-muted-foreground">{row.sublabel}</span>}
               </div>
               {/* background cells (free periods / drop targets) */}
               {grid.slots.map((s) =>
@@ -133,7 +133,7 @@ export function TimetableGrid({
                 <div
                   key={`br-${a}`}
                   style={{ gridRow: `1 / span ${laneCount}`, gridColumn: `${a + 2} / span ${b - a}` }}
-                  className="flex items-center justify-center border-l bg-[repeating-linear-gradient(135deg,var(--color-zinc-100)_0px,var(--color-zinc-100)_6px,var(--color-zinc-200)_6px,var(--color-zinc-200)_12px)] text-center text-[10px] font-medium text-zinc-600"
+                  className="flex items-center justify-center border-l bg-[repeating-linear-gradient(135deg,var(--color-zinc-100)_0px,var(--color-zinc-100)_6px,var(--color-zinc-200)_6px,var(--color-zinc-200)_12px)] text-center text-xs font-medium text-zinc-600"
                 >
                   <span className="rotate-0 px-1">{grid.break_labels[`${row.day}:${a}`] ?? "Break"}</span>
                 </div>
@@ -176,7 +176,7 @@ export function TimetableGrid({
                     <span className="truncate">{c.course_name}</span>
                     {show.batch && <span className="truncate font-medium">{whoLabel(c)}</span>}
                     {show.merged && c.is_merged && (
-                      <span className="w-fit max-w-full truncate rounded bg-amber-100 px-1 text-[10px] font-medium text-amber-900">
+                      <span className="w-fit max-w-full truncate rounded bg-amber-100 px-1 text-xs font-medium text-amber-900">
                         {c.section_label ? `Merged: Sec ${c.section_label}` : "All sections together"}
                       </span>
                     )}

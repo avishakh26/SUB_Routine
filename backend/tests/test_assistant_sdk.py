@@ -30,7 +30,7 @@ def provider(monkeypatch):
     with httpx.Client(transport=httpx.MockTransport(respond)) as http:
         sdk = anthropic.Anthropic(api_key="test-only", base_url="https://offline.invalid",
                                   http_client=http, max_retries=0)
-        monkeypatch.setattr(anthropic, "Anthropic", lambda: sdk)
+        monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: sdk)
         yield calls, responses
 
 
@@ -108,3 +108,83 @@ def test_invalid_time_does_not_block_an_entire_day(client, admin):
     chat(client, admin, "Room 403 is unavailable on Tuesday from 10:00 to 11:30")
     params = client.get("/api/constraints", headers=admin).json()[0]["params"]
     assert (params["day"], params["start"], params["end"]) == (1, "10:00", "11:30")
+
+def test_local_questions_skip_provider(client, admin, provider):
+    summary = chat(client, admin, "List batches")
+    assert summary["parser"] == "rules"
+    assert "173 students" in summary["reply"] and "Batch 882: 45" in summary["reply"]
+    assert "batch 881" in chat(client, admin, "Help")["reply"]
+    assert not provider[0]
+
+
+def test_timeout_falls_back_without_retry(client, admin, provider, monkeypatch):
+    settings = []
+
+    def timeout(**kwargs):
+        settings.append(kwargs)
+        raise TimeoutError()
+
+    monkeypatch.setattr(anthropic, "Anthropic", timeout)
+    assert chat(client, admin, "List rules")["parser"] == "rules"
+    assert settings == [{"timeout": 10.0, "max_retries": 0}]
+
+
+def test_catalog_chat(client, admin):
+    room = client.get("/api/rooms", headers=admin).json()[0]
+    ref = f"room #{room['id']}"
+    assert ref.split()[1] in chat(client, admin, "List rooms")["reply"]
+    chat(client, admin, f"Set {ref} capacity to 77")
+    result = client.post("/api/assistant/chat", headers=admin, json={"message": f"Set {ref} capacity to 0"})
+    assert result.status_code == 422
+    assert client.get(f"/api/rooms/{room['id']}", headers=admin).json() == {**room, "capacity": 77}
+
+
+def test_catalog_provider(client, admin, provider):
+    _, responses = provider
+    create = dict(type="create_record", resource="courses", match_json="{}",
+                  changes_json=json.dumps({"code": "ZZ101", "name": "New course"}))
+    responses.append((json.dumps({"actions": [create]}), "end_turn"))
+    chat(client, admin, "Introduce ZZ101 named New course")
+    course = next(c for c in client.get("/api/courses", headers=admin).json() if c["code"] == "ZZ101")
+    chat(client, admin, f"Delete course #{course['id']}")
+    assert client.get(f"/api/courses/{course['id']}", headers=admin).status_code == 404
+
+
+def test_catalog_role(client):
+    from .conftest import token
+    headers = token(client, "committee@routine.local", "Committee@123")
+    response = client.post("/api/assistant/chat", headers=headers, json={"message": "Set department #1 name to Changed"})
+    assert response.status_code == 403
+
+
+def test_catalog_rollback(client, admin, provider):
+    _, responses = provider
+    room = client.get("/api/rooms", headers=admin).json()[0]
+    actions = [dict(type="update_record", resource="rooms", match_json=json.dumps({"id": room["id"]}),
+                    changes_json=json.dumps({"capacity": n})) for n in [73, -1]]
+    responses.append((json.dumps({"actions": actions}), "end_turn"))
+    result = client.post("/api/assistant/chat", headers=admin, json={"message": "Change two rooms"})
+    assert result.status_code == 422
+    assert client.get(f"/api/rooms/{room['id']}", headers=admin).json() == room
+
+
+def test_offline_create_and_rename(client, admin):
+    assert "Created" in chat(client, admin, "Create course ZZ104 named Programming")["reply"]
+    assert "Updated" in chat(client, admin, "Change course ZZ104 name to Programming I")["reply"]
+    courses = client.get("/api/courses", headers=admin).json()
+    assert any(c["code"] == "ZZ104" and c["name"] == "Programming I" for c in courses)
+
+
+def test_offline_edit_of_codes_with_spaces(client, admin):
+    assert "Updated" in chat(client, admin, "Set course CSE 401 name to Data and Algorithms")["reply"]
+    courses = client.get("/api/courses", headers=admin).json()
+    assert next(c for c in courses if c["code"] == "CSE 401")["name"] == "Data and Algorithms"
+    listed = chat(client, admin, "List course assignments")["reply"]
+    assert "course=CSE 401" in listed and "course id=" not in listed
+
+
+def test_two_changes_are_not_saved_as_one_value(client, admin):
+    room = client.get("/api/rooms", headers=admin).json()[0]
+    for tail in ("and capacity to 90", ", capacity to 90", "and then set capacity to 90"):
+        chat(client, admin, f"Set room #{room['id']} name to Lab One {tail}")
+        assert client.get(f"/api/rooms/{room['id']}", headers=admin).json() == room

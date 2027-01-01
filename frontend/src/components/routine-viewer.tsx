@@ -148,8 +148,8 @@ export function RoutineViewer({
         </Tabs>
         <Legend />
       </div>
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-background p-4 print:hidden">
-        <Filter className="ml-1 size-4 text-muted-foreground" />
+      <div className="grid grid-cols-2 items-center gap-3 rounded-xl border bg-background p-3 max-sm:[&>select]:w-full sm:flex sm:flex-wrap sm:p-4 print:hidden">
+        <Filter className="ml-1 size-4 text-muted-foreground max-sm:hidden" />
         <NativeSelect className="w-36" value={fBatch} onChange={(e) => setFBatch(e.target.value)} aria-label="Filter by batch">
           <option value="">All batches</option>
           {options.batches.map((b) => (

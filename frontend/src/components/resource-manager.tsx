@@ -21,6 +21,7 @@ type Row = Record<string, any>;
 
 /** "Batches" → "Batch", "Laboratories" → "Laboratory", "Rooms" → "Room". */
 function singular(title: string): string {
+  if (title === "Faculty" || title === "Faculty Members") return "Faculty member";
   if (/ies$/.test(title)) return title.replace(/ies$/, "y");
   if (/(ch|sh|x|ss)es$/.test(title)) return title.replace(/es$/, "");
   return title.replace(/s$/, "");
@@ -234,10 +235,10 @@ export function ResourceManager({
           <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
           {description && <p className="text-sm text-muted-foreground">{description}</p>}
         </div>
-        <div className="flex max-w-full items-center gap-2">
-          <div className="relative min-w-0">
-            <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
-            <Input aria-label={`Search ${title}`} placeholder="Search…" className="w-56 max-w-full pl-10" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="flex w-full items-center gap-3 sm:w-auto sm:max-w-full">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input aria-label={`Search ${title}`} placeholder="Search…" className="w-full max-w-full pl-10 sm:w-56" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           {writable && (
             <Button onClick={() => openForm(null)}>
@@ -247,15 +248,15 @@ export function ResourceManager({
         </div>
       </div>
       {extra}
-      <Card>
+      <Card className="py-0">
         <CardContent className="p-0">
           {error ? <p role="alert" className="p-4 text-destructive">{error}</p> : rows === null ? (
             <div className="flex items-center justify-center p-10 text-muted-foreground">
               <Loader2 className="mr-2 animate-spin" /> Loading…
             </div>
           ) : (
-            <Table>
-              <TableHeader>
+            <Table className="max-md:block">
+              <TableHeader className="max-md:sr-only">
                 <TableRow>
                   {tableFields.map((f) => (
                     <TableHead key={f.name}>{f.label}</TableHead>
@@ -263,7 +264,7 @@ export function ResourceManager({
                   {writable && <TableHead className="w-24 text-right">Actions</TableHead>}
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="max-md:block">
                 {visible.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={tableFields.length + Number(writable)} className="py-8 text-center text-muted-foreground">
@@ -272,18 +273,19 @@ export function ResourceManager({
                   </TableRow>
                 )}
                 {visible.map((r) => (
-                  <TableRow key={r.id}>
+                  <TableRow key={r.id} className="max-md:grid max-md:gap-3 max-md:p-4">
                     {tableFields.map((f) => (
-                      <TableCell key={f.name} className="max-w-xs whitespace-normal break-words">
-                        {display(f, r)}
+                      <TableCell key={f.name} className="whitespace-normal [overflow-wrap:anywhere] max-md:grid max-md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] max-md:gap-3 max-md:p-0 md:max-w-xs">
+                        <span aria-hidden className="font-medium text-muted-foreground md:hidden">{f.label}</span>
+                        <div className="min-w-0">{display(f, r)}</div>
                       </TableCell>
                     ))}
                     {writable && (
-                      <TableCell className="text-right [&>button+button]:ml-1">
-                        <Button variant="ghost" size="icon-sm" onClick={() => openForm(r)} aria-label="Edit">
+                      <TableCell className="text-right max-md:flex max-md:justify-end max-md:border-t max-md:p-0 max-md:pt-2 [&>button+button]:ml-2">
+                        <Button variant="ghost" size="icon-sm" onClick={() => openForm(r)} aria-label={`Edit ${singular(title)} ${r.id}`} title="Edit">
                           <Pencil />
                         </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => remove(r)} aria-label="Delete">
+                        <Button variant="ghost" size="icon-sm" onClick={() => remove(r)} aria-label={`Delete ${singular(title)} ${r.id}`} title="Delete">
                           <Trash2 className="text-destructive" />
                         </Button>
                       </TableCell>

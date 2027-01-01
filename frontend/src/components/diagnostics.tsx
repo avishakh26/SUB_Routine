@@ -20,7 +20,7 @@ export function DiagnosticsCard({ diag }: { diag: Diagnostics }) {
       {diag.issues.map((i, k) => (
         <div key={k} className="rounded-md bg-white/70 p-3 text-sm">
           <p className="font-medium">
-            <span className="mr-2 rounded bg-red-100 px-1.5 py-0.5 font-mono text-[10px] text-red-800">{i.code}</span>
+            <span className="mr-2 rounded bg-red-100 px-1.5 py-0.5 font-mono text-xs text-red-800">{i.code}</span>
             {i.bottleneck}
           </p>
           <ul className="mt-1.5 space-y-0.5">

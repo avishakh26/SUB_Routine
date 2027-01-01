@@ -36,7 +36,7 @@ export default function ConstraintsPage() {
           <AlertDescription>
             Ask the AI Assistant things like “Batch 883 should not have classes after 3 PM”. Parameter examples:{" "}
             {KINDS.map(([v, , ex]) => (
-              <span key={v} className="mr-2 inline-block font-mono text-[11px]">
+              <span key={v} className="mr-2 inline-block font-mono text-xs">
                 {v}: {ex}
               </span>
             ))}

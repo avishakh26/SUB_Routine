@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,7 @@ from .scheduler.solver import STRATEGIES
 from .services import exporting as ex
 from .services import routines as rs
 from .services.assistant import Assistant
-from .services.timeslots import rebuild_time_slots
+from .services.resources import RESOURCES, Resource
 from .services.views import iso_utc, routine_detail
 
 log = logging.getLogger(__name__)
@@ -121,7 +121,9 @@ def me(user: m.User = Depends(get_current_user)):
 
 
 # ============================================================================ generic CRUD
-def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None, on_change=None, before_delete=None, on_delete=None):
+def crud(spec: Resource):
+    path, model, In, Out = spec.path, spec.model, spec.schema, spec.output
+    write_role, order = spec.write_role, spec.order
     r = APIRouter(prefix=f"/{path}", tags=[path])
 
     @r.get("", response_model=list[Out])
@@ -137,11 +139,7 @@ def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None
 
     @r.post("", response_model=Out, status_code=201)
     def create_(body: In, db: Session = Depends(get_db), _u=Depends(require(write_role))):
-        obj = model(**body.model_dump())
-        db.add(obj)
-        db.flush()
-        if on_change:
-            on_change(db, obj)
+        obj = spec.save(db, body)
         db.commit()
         db.refresh(obj)
         return obj
@@ -151,14 +149,7 @@ def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None
         obj = db.get(model, item_id)
         if not obj:
             raise HTTPException(404, "Not found")
-        old_batch = obj.batch_id if isinstance(obj, m.Section) else None
-        for k, v in body.model_dump().items():
-            setattr(obj, k, v)
-        db.flush()
-        if on_change:
-            on_change(db, obj)
-        if old_batch is not None and old_batch != obj.batch_id:
-            _sync_batch_size(db, old_batch)
+        spec.save(db, body, obj)
         db.commit()
         db.refresh(obj)
         return obj
@@ -168,133 +159,16 @@ def crud(path: str, model, In, Out, *, write_role: str = "committee", order=None
         obj = db.get(model, item_id)
         if not obj:
             raise HTTPException(404, "Not found")
-        if before_delete:
-            before_delete(db, obj)
-        db.delete(obj)
-        db.flush()
-        if on_delete:
-            on_delete(db, obj)
+        spec.delete(db, obj)
         db.commit()
         return Response(status_code=204)
 
     api.include_router(r)
 
 
-def _session_changed(db: Session, sess: m.AcademicSession) -> None:
-    if sess.is_current:
-        db.query(m.AcademicSession).filter(m.AcademicSession.id != sess.id).update({"is_current": False})
-    sess.breaks = [b if isinstance(b, dict) else b.model_dump() for b in sess.breaks or []]
-    rebuild_time_slots(db, sess)
+for resource in RESOURCES.values():
+    crud(resource)
 
-
-def _keep_published(*columns):
-    """Deleting a course, batch or assignment cascades to its classes, so refuse while the published routine uses it."""
-
-    def check(db: Session, obj) -> None:
-        used = db.scalar(
-            select(m.ScheduledClass.id)
-            .join(m.CourseAssignment, m.ScheduledClass.course_assignment_id == m.CourseAssignment.id)
-            .join(m.PublishedRoutine, m.PublishedRoutine.version_id == m.ScheduledClass.version_id)
-            .where(m.PublishedRoutine.is_active.is_(True), or_(*(column == obj.id for column in columns)))
-            .limit(1)
-        )
-        if used:
-            raise HTTPException(409, "This is used in the published routine. Publish a routine without it first.")
-
-    return check
-
-
-def _session_delete_check(db: Session, sess: m.AcademicSession) -> None:
-    if sess.is_current or db.scalar(select(func.count()).select_from(m.AcademicSession)) <= 1:
-        raise HTTPException(409, "The current academic session cannot be deleted. Make another session current first.")
-    if db.scalar(select(m.PublishedRoutine.id).where(
-        m.PublishedRoutine.academic_session_id == sess.id, m.PublishedRoutine.is_active.is_(True)
-    )):
-        raise HTTPException(409, "This academic session contains a published routine.")
-
-
-def _sync_batch_size(db: Session, batch_id: int) -> None:
-    """A batch with sections has exactly as many students as its sections together."""
-    batch = db.get(m.Batch, batch_id)
-    if not batch:
-        return
-    total = db.scalar(select(func.coalesce(func.sum(m.Section.student_count), 0)).where(m.Section.batch_id == batch_id))
-    if total:
-        if batch.unsectioned_count is None:
-            batch.unsectioned_count = batch.student_count
-        batch.student_count = int(total)
-    elif batch.unsectioned_count is not None:
-        batch.student_count, batch.unsectioned_count = batch.unsectioned_count, None
-
-
-def _batch_changed(db: Session, batch: m.Batch) -> None:
-    _sync_batch_size(db, batch.id)
-
-
-def _section_changed(db: Session, sec: m.Section) -> None:
-    twin = db.scalar(
-        select(m.Section.id).where(
-            m.Section.batch_id == sec.batch_id, func.lower(m.Section.name) == sec.name.lower(), m.Section.id != sec.id
-        )
-    )
-    if twin:
-        raise HTTPException(409, f"Section {sec.name} already exists in this batch.")
-    _sync_batch_size(db, sec.batch_id)
-    # a section moved to another batch must leave the old batch's assignments
-    for ca in db.scalars(select(m.CourseAssignment).where(m.CourseAssignment.batch_id != sec.batch_id)):
-        if ca.section_ids and sec.id in ca.section_ids:
-            raise HTTPException(409, "This section is used by course assignments of its old batch; change those first.")
-
-
-def _section_deleted(db: Session, sec: m.Section) -> None:
-    used = [
-        ca for ca in db.scalars(select(m.CourseAssignment).where(m.CourseAssignment.batch_id == sec.batch_id))
-        if ca.section_ids and sec.id in ca.section_ids
-    ]
-    if used:
-        codes = ", ".join(sorted({ca.course.code for ca in used}))
-        raise HTTPException(409, f"Section {sec.name} is used by course assignments ({codes}). Remove it from them first.")
-    _sync_batch_size(db, sec.batch_id)
-
-
-def _assignment_changed(db: Session, ca: m.CourseAssignment) -> None:
-    secs = {s.id: s for s in db.scalars(select(m.Section).where(m.Section.batch_id == ca.batch_id))}
-    chosen = set(ca.section_ids or [])
-    unknown = chosen - set(secs)
-    if unknown:
-        raise HTTPException(422, "Sections must belong to the selected batch.")
-    if chosen and chosen == set(secs) and len(secs) > 1:
-        ca.section_ids = None  # every section merged = the whole batch
-        chosen = set()
-    # each section may take a course only once
-    mine = chosen or set(secs) or {0}
-    for other in db.scalars(
-        select(m.CourseAssignment).where(
-            m.CourseAssignment.batch_id == ca.batch_id,
-            m.CourseAssignment.course_id == ca.course_id,
-            m.CourseAssignment.id != ca.id,
-        )
-    ):
-        theirs = set(other.section_ids or []) or set(secs) or {0}
-        both = mine & theirs
-        if both:
-            names = ", ".join(sorted(secs[i].name for i in both if i in secs)) or "the whole batch"
-            raise HTTPException(409, f"{ca.course.code} is already assigned to batch {ca.batch.code} for {names}.")
-
-
-crud("departments", m.Department, sc.DepartmentIn, sc.DepartmentOut, write_role="admin", order=m.Department.code)
-crud("academic-sessions", m.AcademicSession, sc.AcademicSessionIn, sc.AcademicSessionOut, write_role="admin", on_change=_session_changed, before_delete=_session_delete_check)
-crud("semesters", m.Semester, sc.SemesterIn, sc.SemesterOut)
-crud("room-types", m.RoomType, sc.RoomTypeIn, sc.RoomTypeOut, order=m.RoomType.name)
-crud("rooms", m.Room, sc.RoomIn, sc.RoomOut, order=m.Room.number)
-crud("room-availability", m.RoomAvailability, sc.RoomAvailabilityIn, sc.RoomAvailabilityOut)
-crud("batches", m.Batch, sc.BatchIn, sc.BatchOut, order=m.Batch.code, on_change=_batch_changed, before_delete=_keep_published(m.ScheduledClass.batch_id, m.CourseAssignment.batch_id))
-crud("sections", m.Section, sc.SectionIn, sc.SectionOut, order=m.Section.name, on_change=_section_changed, on_delete=_section_deleted)
-crud("faculty", m.Faculty, sc.FacultyIn, sc.FacultyOut, order=m.Faculty.name)
-crud("faculty-availability", m.FacultyAvailability, sc.FacultyAvailabilityIn, sc.FacultyAvailabilityOut)
-crud("courses", m.Course, sc.CourseIn, sc.CourseOut, order=m.Course.code, before_delete=_keep_published(m.CourseAssignment.course_id))
-crud("course-assignments", m.CourseAssignment, sc.CourseAssignmentIn, sc.CourseAssignmentOut, on_change=_assignment_changed, before_delete=_keep_published(m.CourseAssignment.id))
-crud("constraints", m.SchedulingConstraint, sc.ConstraintIn, sc.ConstraintOut)
 
 
 # ---------------------------------------------------------------- users (admin)

@@ -197,6 +197,25 @@ project virtual environment. This makes billable Anthropic requests using only a
 fresh in-memory demo catalog. Offline fallback fails the live checks. The normal
 pytest suite uses simulated HTTP responses and does not require a key.
 
+### Editing records by prompt
+
+The assistant can also list, create, change and delete records: departments, academic sessions, semesters, room types,
+rooms, room availability, batches, sections, faculty, faculty availability, courses and course assignments. Edits use the
+same validation and roles as the forms (departments and academic sessions need an admin).
+
+These work with or without an API key:
+
+- "List rooms", "List courses", "List course assignments"
+- "Set room #1 capacity to 60"
+- "Set course CSE 401 name to Data and Algorithms"
+- "Create course CS101 named Programming"
+- "Assign CSE 401 to <faculty code> for batch 882"
+- "Delete course #12" (deleting always needs this exact form, with the `#ID` from a list)
+
+Without an API key, change one field per message. With Claude enabled, other wording and several changes in one message
+also work. Regenerate the routine afterwards to apply the changes to the timetable. Users and publishing are not
+editable by chat.
+
 ## Tests
 
 Backend (uses the `routine_test` Postgres database if it exists, otherwise in-memory SQLite):

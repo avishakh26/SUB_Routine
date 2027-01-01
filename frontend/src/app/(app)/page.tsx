@@ -79,13 +79,13 @@ export default function Dashboard() {
             <Card className="h-full transition hover:-translate-y-0.5 hover:ring-primary/60">
               <CardContent className="space-y-3 px-6 py-2">
                 <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium">{t.label}</span>
+                  <span className="text-sm font-medium">{t.label}</span>
                   <span className="rounded-full bg-accent p-2 text-accent-foreground">
                     <t.icon className="size-4" />
                   </span>
                 </div>
                 <p className="text-3xl font-semibold tabular-nums">{t.value}</p>
-                <p className="truncate text-xs text-muted-foreground">{t.sub}</p>
+                <p className="text-sm text-muted-foreground">{t.sub}</p>
               </CardContent>
             </Card>
           </Link>
