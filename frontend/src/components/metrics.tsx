@@ -15,7 +15,7 @@ export function Bars({ data, unit = "", max }: { data: Record<string, number>; u
             {k}
           </span>
           <div className="h-2 flex-1 rounded-full bg-muted">
-            <div className="h-2 rounded-full bg-blue-600" style={{ width: `${Math.min(100, (v / m) * 100)}%` }} />
+            <div className="h-2 rounded-full bg-primary" style={{ width: `${Math.min(100, (v / m) * 100)}%` }} />
           </div>
           <span className="w-12 text-right tabular-nums">
             {v}
@@ -138,7 +138,7 @@ export function ComparisonTable({ options, onOpen }: { options: RoutineSummary[]
               <td />
               {options.map((o) => (
                 <td key={o.routine_id} className="p-3">
-                  <button onClick={() => onOpen(o)} className="rounded-md bg-blue-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800">
+                  <button onClick={() => onOpen(o)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-primary/90">
                     Open in editor →
                   </button>
                 </td>

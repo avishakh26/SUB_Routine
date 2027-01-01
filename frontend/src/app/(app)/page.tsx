@@ -49,24 +49,26 @@ export default function Dashboard() {
   const pm = d.published?.metrics;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Welcome, {user?.full_name.split(" ")[0]}</h1>
+    <div className="mx-auto max-w-6xl space-y-8 pb-8">
+      <div className="relative flex flex-col items-center gap-6 overflow-hidden rounded-3xl border bg-[radial-gradient(120%_140%_at_0%_0%,rgb(108_31_190/0.45),transparent_60%),radial-gradient(90%_120%_at_100%_100%,rgb(245_88_170/0.18),transparent_60%)] px-6 py-12 text-center">
+        <div className="space-y-3">
+          <h1 className="text-3xl font-medium tracking-tight md:text-4xl">
+            Welcome, <span className="text-gradient font-semibold">{user?.full_name.split(" ")[0]}</span>
+          </h1>
           <p className="text-sm text-muted-foreground">
             {s.name} · {s.working_days.map((x) => DAY_SHORT[x]).join(", ")} · {s.day_start}–{s.day_end}
             {s.breaks.length > 0 && ` · ${s.breaks.map((b) => `${b.label} ${b.start}–${b.end}`).join(", ")}`}
           </p>
         </div>
         {can("committee") && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-center gap-3">
             <Link href="/assistant">
-              <Button variant="outline">
+              <Button variant="outline" className="h-11 px-5">
                 <Bot /> Ask the assistant
               </Button>
             </Link>
             <Link href="/generate">
-              <Button>
+              <Button className="h-11 px-5">
                 <Sparkles /> Generate routines
               </Button>
             </Link>
@@ -74,14 +76,16 @@ export default function Dashboard() {
         )}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {tiles.map((t) => (
           <Link key={t.label} href={t.href}>
-            <Card className="h-full transition hover:border-blue-400 hover:shadow-sm">
-              <CardContent className="space-y-1 p-4">
+            <Card className="h-full transition hover:-translate-y-0.5 hover:ring-primary/60">
+              <CardContent className="space-y-3 px-6 py-2">
                 <div className="flex items-center justify-between text-muted-foreground">
-                  <span className="text-xs font-medium uppercase tracking-wide">{t.label}</span>
-                  <t.icon className="size-4" />
+                  <span className="text-xs font-medium">{t.label}</span>
+                  <span className="rounded-full bg-accent p-2 text-accent-foreground">
+                    <t.icon className="size-4" />
+                  </span>
                 </div>
                 <p className="text-3xl font-semibold tabular-nums">{t.value}</p>
                 <p className="truncate text-xs text-muted-foreground">{t.sub}</p>
@@ -91,7 +95,7 @@ export default function Dashboard() {
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -100,17 +104,17 @@ export default function Dashboard() {
             <CardDescription>{d.published ? `${d.published.routine_name} · v${d.published.version_no} · ${new Date(d.published.published_at).toLocaleDateString()}` : "Nothing published yet for this session."}</CardDescription>
           </CardHeader>
           {pm && (
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-md bg-emerald-50 p-2">
+            <CardContent className="space-y-6">
+              <div className="grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-xl bg-emerald-50 px-2 py-4">
                   <p className="text-xl font-semibold text-emerald-700">{pm.total_conflicts}</p>
                   <p className="text-[11px] text-muted-foreground">conflicts</p>
                 </div>
-                <div className="rounded-md bg-blue-50 p-2">
-                  <p className="text-xl font-semibold text-blue-800">{pm.room_utilization_used_rooms}%</p>
+                <div className="rounded-xl bg-accent px-2 py-4">
+                  <p className="text-xl font-semibold text-accent-foreground">{pm.room_utilization_used_rooms}%</p>
                   <p className="text-[11px] text-muted-foreground">utilisation of used rooms</p>
                 </div>
-                <div className="rounded-md bg-amber-50 p-2">
+                <div className="rounded-xl bg-amber-50 px-2 py-4">
                   <p className="text-xl font-semibold text-amber-700">{pm.avg_student_idle_hours_per_week}h</p>
                   <p className="text-[11px] text-muted-foreground">avg student idle/week</p>
                 </div>
@@ -133,10 +137,10 @@ export default function Dashboard() {
             <CardTitle>Recent routines</CardTitle>
             <CardDescription>Latest generated options and their validation status.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-3">
             {d.latest_routines.length === 0 && <p className="text-sm text-muted-foreground">No routines yet.</p>}
             {d.latest_routines.map((r) => (
-              <Link key={r.id} href="/timetable" onClick={() => rememberRoutine(r.id)} className="flex items-center gap-3 rounded-md border p-2.5 text-sm hover:bg-muted">
+              <Link key={r.id} href="/timetable" onClick={() => rememberRoutine(r.id)} className="flex items-center gap-3 rounded-2xl border p-4 text-sm hover:bg-muted">
                 {r.is_valid ? <CheckCircle2 className="size-4 shrink-0 text-emerald-600" /> : <TriangleAlert className="size-4 shrink-0 text-red-600" />}
                 <span className="flex-1 truncate">
                   #{r.id} {r.name} <span className="text-muted-foreground">v{r.version_no}</span>

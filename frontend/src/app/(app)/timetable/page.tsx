@@ -258,7 +258,7 @@ export default function TimetablePage() {
               <Badge variant="destructive"><AlertTriangle /> {conflicts.length} conflict(s)</Badge>
             )}
             {detail.routine.status === "published" && !detail.is_published_version && <Badge variant="outline">A different version is published</Badge>}
-            {detail.is_published_version && <Badge className="bg-blue-700">This version is published</Badge>}
+            {detail.is_published_version && <Badge className="bg-primary">This version is published</Badge>}
             <Badge variant="outline">{detail.routine.strategy_label}</Badge>
             <span className="text-xs text-muted-foreground">v{detail.version.version_no}: {detail.version.note}</span>
             <div className="ml-auto flex flex-wrap gap-2">
@@ -356,7 +356,7 @@ export default function TimetablePage() {
                 </CardHeader>
                 <CardContent className="max-h-72 space-y-1.5 overflow-y-auto text-xs">
                   {detail.versions.map((v) => (
-                    <button key={v.id} className={`block w-full rounded-md border p-2 text-left hover:bg-muted ${detail.version.id === v.id ? "border-blue-500" : ""}`} onClick={() => setVersionId(v.id === detail.versions[0].id ? null : v.id)}>
+                    <button key={v.id} className={`block w-full rounded-md border p-2 text-left hover:bg-muted ${detail.version.id === v.id ? "border-primary" : ""}`} onClick={() => setVersionId(v.id === detail.versions[0].id ? null : v.id)}>
                       <span className="font-semibold">v{v.version_no}</span> {v.is_valid ? <span className="text-emerald-700">✓ valid</span> : <span className="text-red-600">⚠ {v.conflict_count}</span>}
                       <span className="block text-muted-foreground">{v.note}</span>
                     </button>

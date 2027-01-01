@@ -76,10 +76,10 @@ export function TimetableGrid({
     <div className="overflow-x-auto rounded-lg border bg-background">
       <div className="min-w-[900px]">
         {/* header */}
-        <div className="sticky top-0 z-10 grid border-b bg-blue-950 text-[11px] font-medium text-white" style={{ gridTemplateColumns: template }}>
+        <div className="sticky top-0 z-10 grid border-b bg-sidebar text-[11px] font-medium text-muted-foreground" style={{ gridTemplateColumns: template }}>
           <div className="px-2 py-1.5">Day</div>
           {grid.slots.map((s) => (
-            <div key={s.index} className="border-l border-white/10 px-1 py-1.5 text-center tabular-nums">
+            <div key={s.index} className="border-l px-1 py-1.5 text-center tabular-nums">
               {s.start}
             </div>
           ))}
@@ -95,7 +95,7 @@ export function TimetableGrid({
               className="grid border-b last:border-b-0"
               style={{ gridTemplateColumns: template, gridTemplateRows: `repeat(${laneCount}, minmax(${compact ? 58 : 72}px, auto))` }}
             >
-              <div className="flex flex-col justify-center border-r bg-muted/40 px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
+              <div className="flex flex-col justify-center border-r bg-sidebar px-2 text-xs" style={{ gridRow: `1 / span ${laneCount}`, gridColumn: 1 }}>
                 <span className="font-semibold">{row.label}</span>
                 {row.sublabel && <span className="text-[10px] text-muted-foreground">{row.sublabel}</span>}
               </div>
@@ -156,8 +156,8 @@ export function TimetableGrid({
                     onClick={() => onClassClick?.(c)}
                     style={{ gridRow: (ln.get(c.id) ?? 0) + 1, gridColumn: `${c.start_slot + 2} / span ${c.num_slots}` }}
                     className={cn(
-                      "relative z-[1] m-0.5 flex flex-col overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition hover:shadow-md",
-                      lab ? "border-emerald-300 bg-emerald-50 text-emerald-950" : "border-blue-300 bg-blue-50 text-blue-950",
+                      "relative z-[1] m-0.5 flex flex-col overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight transition-shadow hover:shadow-sm",
+                      lab ? "border-[#2f9c78]/40 bg-[#0f2f2a] text-[#a7f0d4] print:bg-[#eaf5f1] print:text-[#14604a]" : "border-[#8b6ce8]/45 bg-[#22174a] text-[#ddd3ff] print:bg-[#f0effc] print:text-[#342d8f]",
                       bad && "border-red-500 bg-red-50 ring-2 ring-red-400",
                       selectedKeys?.has(c.key) && "ring-2 ring-amber-400",
                       editable && "cursor-grab active:cursor-grabbing",
@@ -203,10 +203,10 @@ export function Legend() {
   return (
     <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
       <span className="flex items-center gap-1">
-        <span className="size-3 rounded border border-blue-300 bg-blue-50" /> Theory
+        <span className="size-3 rounded bg-[#22174a] ring-1 ring-[#8b6ce8]" /> Theory
       </span>
       <span className="flex items-center gap-1">
-        <span className="size-3 rounded border border-emerald-300 bg-emerald-50" /> Lab session
+        <span className="size-3 rounded bg-[#0f2f2a] ring-1 ring-[#2f9c78]" /> Lab session
       </span>
       <span className="flex items-center gap-1">
         <span className="size-3 rounded border bg-zinc-200" /> Break

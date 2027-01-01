@@ -80,7 +80,7 @@ export default function GeneratePage() {
                 <button
                   key={b.id}
                   onClick={() => setSelBatches((s) => toggle(s, b.id))}
-                  className={`rounded-full border px-3 py-1 text-sm ${selBatches.includes(b.id) ? "border-blue-800 bg-blue-900 text-white" : "bg-background"}`}
+                  className={`rounded-full border px-3 py-1 text-sm ${selBatches.includes(b.id) ? "border-primary bg-primary text-primary-foreground" : "bg-background"}`}
                 >
                   {b.code} <span className="opacity-70">({b.student_count})</span>
                 </button>
@@ -89,7 +89,7 @@ export default function GeneratePage() {
           </div>
           <div className="grid gap-2 md:grid-cols-2">
             {strategies.map((s) => (
-              <label key={s.key} className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${selStrats.includes(s.key) ? "border-blue-700 bg-blue-50" : ""}`}>
+              <label key={s.key} className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${selStrats.includes(s.key) ? "border-primary bg-accent" : ""}`}>
                 <input type="checkbox" className="mt-1 size-4" checked={selStrats.includes(s.key)} onChange={() => setSelStrats((x) => toggle(x, s.key))} />
                 <span>
                   <span className="block text-sm font-medium">{s.label}</span>

@@ -137,11 +137,11 @@ export default function AssistantPage() {
           {msgs.map((m, i) => (
             <div key={i} className={`flex gap-3 ${m.role === "user" ? "justify-end" : ""}`}>
               {m.role === "assistant" && (
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-blue-900 text-white">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
                   <Bot className="size-4" />
                 </div>
               )}
-              <div className={`max-w-[85%] space-y-3 rounded-xl px-4 py-3 ${m.role === "user" ? "bg-blue-900 text-white" : "border bg-background"}`}>
+              <div className={`max-w-[85%] space-y-3 rounded-xl px-4 py-3 ${m.role === "user" ? "bg-primary text-primary-foreground" : "border bg-background"}`}>
                 {m.role === "user" ? <p className="text-sm">{m.content}</p> : <Markdown text={m.content} />}
                 {m.result?.diagnostics && <DiagnosticsCard diag={m.result.diagnostics} />}
                 {m.result && m.result.options.length > 1 && (

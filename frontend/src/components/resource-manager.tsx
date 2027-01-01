@@ -346,7 +346,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
                 type="button"
                 aria-pressed={on}
                 onClick={() => onChange(on ? sel.filter((x) => x !== String(o.value)) : [...sel, String(o.value)])}
-                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-blue-700 bg-blue-700 text-white" : "bg-background"}`}
+                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-white" : "bg-background"}`}
               >
                 {o.label}
               </button>
@@ -376,7 +376,7 @@ function FieldInput({ field: f, value, onChange, options }: { field: Field; valu
                 key={d}
                 type="button"
                 onClick={() => onChange(on ? sel.filter((x) => x !== d) : [...sel, d])}
-                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-blue-700 bg-blue-700 text-white" : "bg-background"}`}
+                className={`rounded-md border px-2.5 py-1 text-xs ${on ? "border-primary bg-primary text-white" : "bg-background"}`}
               >
                 {DAY_SHORT[d]}
               </button>

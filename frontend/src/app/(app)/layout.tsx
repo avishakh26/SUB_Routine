@@ -64,13 +64,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
   // pages hidden from the menu for this role must not open from a typed address either
   const needed = NAV.flatMap((s) => s.items).find((i) => i.role && pathname.startsWith(i.href))?.role;
-  const allowed = !needed || can(needed);
+  const allowed = !needed || !user || can(needed); // while signing in, render: the loading overlay covers it
 
   const nav = (
-    <nav className="space-y-5">
+    <nav className="space-y-3.5">
       {NAV.map((sec) => (
         <div key={sec.section}>
-          <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-200/70">{sec.section}</p>
+          <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{sec.section}</p>
           {sec.items
             .filter((i) => !i.role || can(i.role))
             .map((i) => {
@@ -81,11 +81,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   href={i.href}
                   onClick={() => setOpen(false)}
                   className={cn(
-                    "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm text-blue-50/90 transition hover:bg-white/10",
-                    active && "bg-white/15 font-medium text-white",
+                    "flex items-center gap-2.5 rounded-full px-2.5 py-1.5 text-[13px] text-sidebar-foreground transition-colors hover:bg-secondary",
+                    active && "bg-sidebar-accent font-medium text-sidebar-accent-foreground ring-1 ring-primary/40 hover:bg-sidebar-accent",
                   )}
                 >
-                  <i.icon className="size-4" />
+                  <i.icon className="size-3.5 shrink-0" />
                   {i.label}
                 </Link>
               );
@@ -104,23 +104,25 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       )}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 w-60 shrink-0 overflow-y-auto bg-blue-950 p-4 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 print:hidden",
+          "fixed inset-y-0 left-0 z-40 w-56 shrink-0 overflow-y-auto border-r bg-sidebar p-3 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 print:hidden",
           open ? "translate-x-0" : "-translate-x-full",
         )}
       >
-        <div className="mb-6 space-y-2 px-1 text-white">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/stamford-logo.svg" alt="Stamford University Bangladesh" width={731} height={282} className="w-full rounded-md" />
-          <div className="px-1 leading-tight">
-            <p className="font-semibold">Routine Committee</p>
-            <p className="text-xs text-blue-200/80">AI Routine Generator</p>
+        <div className="mb-5 flex items-center gap-2 px-1">
+          {/* only the crest of the university logo; the full lockup is too wide for the sidebar */}
+          <svg viewBox="12 14 222 254" role="img" aria-label="Stamford University Bangladesh" className="h-10 w-9 shrink-0 rounded-lg bg-[#262163]">
+            <image href="/stamford-logo.svg" width="731" height="282" />
+          </svg>
+          <div className="min-w-0 leading-tight">
+            <p className="text-[13px] font-semibold whitespace-nowrap">Routine Committee</p>
+            <p className="truncate text-[11px] text-muted-foreground">Stamford University</p>
           </div>
         </div>
         {nav}
       </aside>
       {open && <div className="fixed inset-0 z-30 bg-black/30 lg:hidden" onClick={() => setOpen(false)} />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur print:hidden">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/95 px-4 md:px-8 backdrop-blur print:hidden">
           <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu />
           </Button>
@@ -136,7 +138,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <LogOut />
           </Button>
         </header>
-        <main className="min-w-0 flex-1 p-4 md:p-6">
+        <main className="min-w-0 flex-1 p-4 md:p-8">
           {allowed ? children : <p className="text-sm text-muted-foreground">Your account does not have access to this page.</p>}
         </main>
       </div>

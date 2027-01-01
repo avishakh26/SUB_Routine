@@ -83,7 +83,7 @@ export default function PublishedPage() {
                 : " Ask the routine committee to publish an updated routine."}
             </span>
             {can("committee") && (
-              <Link href="/timetable" onClick={() => rememberRoutine(data.routine_id)} className="mt-1 block font-medium text-blue-700 underline">
+              <Link href="/timetable" onClick={() => rememberRoutine(data.routine_id)} className="mt-1 block font-medium text-primary underline">
                 Open in Timetable Editor
               </Link>
             )}

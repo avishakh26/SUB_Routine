@@ -192,7 +192,7 @@ export function RoutineViewer({
         </NativeSelect>
         {anyFilter && (
           <button
-            className="px-2 text-xs text-blue-700 underline"
+            className="px-2 text-xs text-primary underline"
             onClick={() => {
               setFBatch("");
               setFFaculty("");
