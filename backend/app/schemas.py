@@ -443,6 +443,7 @@ class EditIn(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     routine_id: Optional[int] = None
+    conversation_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
 
 
 class PublishIn(BaseModel):

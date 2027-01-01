@@ -188,3 +188,19 @@ def test_two_changes_are_not_saved_as_one_value(client, admin):
     for tail in ("and capacity to 90", ", capacity to 90", "and then set capacity to 90"):
         chat(client, admin, f"Set room #{room['id']} name to Lab One {tail}")
         assert client.get(f"/api/rooms/{room['id']}", headers=admin).json() == room
+
+
+def test_chats_are_kept_apart_and_restorable(client, admin):
+    from .conftest import token
+
+    chat(client, admin, "List rooms")  # no id: how messages were saved before
+    for chat_id, message in (("a", "List courses"), ("b", "Help"), ("a", "List faculty")):
+        client.post("/api/assistant/chat", headers=admin, json={"message": message, "conversation_id": chat_id})
+    chats = client.get("/api/assistant/conversations", headers=admin).json()
+    assert [(c["id"], c["title"]) for c in chats] == [("a", "List courses"), ("b", "Help"), ("earlier", "List rooms")]
+    saved = client.get("/api/assistant/history?conversation_id=a", headers=admin).json()
+    assert [m["content"] for m in saved if m["role"] == "user"] == ["List courses", "List faculty"]
+    assert len(client.get("/api/assistant/history?conversation_id=earlier", headers=admin).json()) == 2
+    other = token(client, "committee@routine.local", "Committee@123")
+    assert client.get("/api/assistant/conversations", headers=other).json() == []
+    assert client.get("/api/assistant/history?conversation_id=a", headers=other).json() == []

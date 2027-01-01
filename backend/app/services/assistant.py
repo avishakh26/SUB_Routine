@@ -384,7 +384,8 @@ def llm_explain(summary: str, facts: dict) -> str | None:
 
 # ============================================================================ executor
 class Assistant:
-    def __init__(self, db: Session, user: m.User | None, routine_id: int | None = None, time_limit: float | None = None):
+    def __init__(self, db: Session, user: m.User | None, routine_id: int | None = None, time_limit: float | None = None, conversation_id: str | None = None):
+        self.conversation_id = conversation_id
         self.db = db
         self.user = user
         self.uid = user.id if user else None
@@ -453,8 +454,9 @@ class Assistant:
         return self.result
 
     def _log(self, text: str, reply: str) -> None:
-        self.db.add(m.ChatMessage(user_id=self.uid, role="user", content=text))
-        self.db.add(m.ChatMessage(user_id=self.uid, role="assistant", content=reply, payload={k: v for k, v in self.result.items() if k in ("routine_id", "version_id", "parser")}))
+        chat = {"conversation_id": self.conversation_id} if self.conversation_id else {}
+        self.db.add(m.ChatMessage(user_id=self.uid, role="user", content=text, payload=chat))
+        self.db.add(m.ChatMessage(user_id=self.uid, role="assistant", content=reply, payload=chat | {k: v for k, v in self.result.items() if k in ("routine_id", "version_id", "parser")}))
         self.db.commit()
 
     def _target_routine(self) -> m.GeneratedRoutine | None:

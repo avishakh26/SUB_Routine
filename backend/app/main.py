@@ -389,13 +389,34 @@ async def import_routine(file: UploadFile = File(...), db: Session = Depends(get
 # ============================================================================ assistant
 @api.post("/assistant/chat")
 def chat(body: sc.ChatIn, db: Session = Depends(get_db), user=Depends(require("committee"))):
-    return Assistant(db, user, routine_id=body.routine_id).handle(body.message)
+    return Assistant(db, user, routine_id=body.routine_id, conversation_id=body.conversation_id).handle(body.message)
+
+
+# messages saved before chats had ids are kept together as one conversation
+EARLIER_CHAT = "earlier"
+
+
+def _chat_rows(db: Session, user_id: int) -> list[tuple[str, m.ChatMessage]]:
+    rows = db.scalars(select(m.ChatMessage).where(m.ChatMessage.user_id == user_id).order_by(m.ChatMessage.id))
+    return [((r.payload or {}).get("conversation_id") or EARLIER_CHAT, r) for r in rows]
+
+
+@api.get("/assistant/conversations")
+def conversations(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    chats: dict[str, dict] = {}
+    for chat_id, r in _chat_rows(db, user.id):
+        c = chats.setdefault(chat_id, {"id": chat_id, "title": "", "last": 0})
+        if not c["title"] and r.role == "user":
+            c["title"] = " ".join(r.content.split())[:80]
+        c["last"], c["updated_at"] = r.id, iso_utc(r.created_at)
+    newest = sorted(chats.values(), key=lambda c: c["last"], reverse=True)[:50]
+    return [{"id": c["id"], "title": c["title"] or "Chat", "updated_at": c["updated_at"]} for c in newest]
 
 
 @api.get("/assistant/history")
-def history(limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db), user=Depends(get_current_user)):
-    rows = list(db.scalars(select(m.ChatMessage).where(m.ChatMessage.user_id == user.id).order_by(m.ChatMessage.id.desc()).limit(limit)))
-    return [{"role": r.role, "content": r.content, "payload": r.payload, "created_at": iso_utc(r.created_at)} for r in reversed(rows)]
+def history(limit: int = Query(50, ge=1, le=200), conversation_id: str | None = None, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    rows = [r for chat_id, r in _chat_rows(db, user.id) if conversation_id in (None, chat_id)]
+    return [{"role": r.role, "content": r.content, "payload": r.payload, "created_at": iso_utc(r.created_at)} for r in rows[-limit:]]
 
 
 # ============================================================================ dashboard & config
