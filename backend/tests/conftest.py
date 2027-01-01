@@ -19,7 +19,11 @@ def _reachable(url: str) -> bool:
         return False
 
 
-os.environ["DATABASE_URL"] = TEST_URL if _reachable(TEST_URL) else "sqlite://"
+if "TEST_DATABASE_URL" in os.environ:
+    # Explicit integration runs must fail visibly if PostgreSQL is unavailable.
+    os.environ["DATABASE_URL"] = TEST_URL
+else:
+    os.environ["DATABASE_URL"] = TEST_URL if _reachable(TEST_URL) else "sqlite://"
 os.environ.setdefault("SOLVER_TIME_LIMIT", "3")
 os.environ["LLM_ENABLED"] = "false"  # tests exercise the deterministic parser
 

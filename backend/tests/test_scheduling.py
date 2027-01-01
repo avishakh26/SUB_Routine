@@ -57,7 +57,8 @@ def types(conflicts) -> set[str]:
 @pytest.fixture()
 def solved(db):
     p = problem(db)
-    res = solve(p, "balanced")
+    # These validator tests need a feasible baseline even on a busy CI host.
+    res = solve(p, "balanced", time_limit=8)
     assert res.ok, res.status
     return p, res.placements
 
