@@ -136,8 +136,10 @@ npm run start -- --hostname 127.0.0.1 --port 3011
 
 Open http://localhost:3011/generate with the demo admin account. Batches 81–88 have
 32, 56, 99, 36, 75, 48, 90 and 64 students respectively. Each has sections A and B,
-and 87 also has C. Each batch shares four weekly lectures and each section has one lab.
-Expect 49 classes across all batches, including seven for batch 87. Batch 83 needs
+and 87 also has C. The demo has 20 instructors. Each batch takes four theory courses
+with two lectures per week each. Batches 81, 82, 85 and 87 also take two lab courses.
+The others take one lab course. Each section attends its own three-hour lab sessions.
+Expect 90 classes across all batches, including 14 for batch 87. Batch 83 needs
 the 100-seat lecture hall for shared classes.
 
 ## Sections and merged classes

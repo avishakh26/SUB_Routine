@@ -22,7 +22,8 @@ export default function GeneratePage() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [selBatches, setSelBatches] = useState<number[]>([]);
   const [selStrats, setSelStrats] = useState<string[]>([]);
-  const [timeLimit, setTimeLimit] = useState("8");
+  const [customLimit, setCustomLimit] = useState<string | null>(null);
+  const timeLimit = customLimit ?? (selBatches.length >= 8 ? "20" : "8");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<GenerateResult | null>(null);
 
@@ -46,7 +47,9 @@ export default function GeneratePage() {
       const r = await api<GenerateResult>("/routines/generate", { method: "POST", json: { batch_ids: selBatches, strategies: selStrats, time_limit: Number(timeLimit) } });
       setResult(r);
       if (r.feasible) toast.success(`${r.options.length} validated routine option(s) generated`);
-      else toast.error("No valid routine exists — see the diagnosis");
+      else if (r.diagnostics?.issues.some((issue) => issue.code === "TIMEOUT")) {
+        toast.warning("Search timed out. Increase the time per option or select fewer batches.");
+      } else toast.error("No valid routine exists — see the diagnosis");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Generation failed");
     } finally {
@@ -103,7 +106,7 @@ export default function GeneratePage() {
           <div className="flex flex-wrap items-end gap-4">
             <div className="space-y-2">
               <Label htmlFor="tl">Search time per option (1–120 s)</Label>
-              <Input id="tl" disabled={busy} type="number" step="any" min={1} max={120} value={timeLimit} onChange={(e) => setTimeLimit(e.target.value)} className="w-32" />
+              <Input id="tl" disabled={busy} type="number" step="any" min={1} max={120} value={timeLimit} onChange={(e) => setCustomLimit(e.target.value)} className="w-32" />
             </div>
             <Button size="lg" onClick={generate} disabled={busy || !(Number(timeLimit) >= 1 && Number(timeLimit) <= 120) || !selBatches.length || !selStrats.length}>
               {busy ? <Loader2 className="animate-spin" /> : <Sparkles />} {busy ? `Solving… (~${Number(timeLimit) * selStrats.length}s)` : "Generate routines"}

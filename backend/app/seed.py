@@ -106,6 +106,18 @@ def seed(db: Session, *, sections: bool = False) -> None:
         ("RC", "Dr. Rafiq Chowdhury", eee, 6, 15, {}),
         ("LS", "Laila Siddiqua", cse, 4, 9, {}),
     ]
+    if sections:
+        fac_rows.extend([
+            ("AN", "Dr. Ayesha Noor", cse, 6, 15, {"days": [SUN, TUE, THU]}),
+            ("RI", "Raihan Islam", cse, 6, 12, {}),
+            ("SK", "Dr. Samiha Karim", cse, 6, 12, {"start": "10:00", "end": "17:00"}),
+            ("ZA", "Zahid Alam", cse, 6, 12, {}),
+            ("MJ", "Dr. Meher Jahan", eee, 6, 12, {}),
+            ("AH", "Arif Hossain", eee, 6, 15, {}),
+            ("NS", "Nadia Sultana", eee, 6, 12, {"days": [MON, WED, THU]}),
+            ("TB", "Tania Bashir", cse, 6, 12, {}),
+            ("RH", "Dr. Rumi Haque", cse, 6, 12, {}),
+        ])
     fac = {}
     for code, name, dept, mxd, mxw, pref in fac_rows:
         f = m.Faculty(code=code, name=name, department_id=dept.id, max_hours_per_day=mxd, max_hours_per_week=mxw, preferences=pref)
@@ -187,25 +199,34 @@ def seed(db: Session, *, sections: bool = False) -> None:
     }
     db.flush()
     if sections:
-        # Two shared lectures and a separate practical for each section.
+        # Four shared theory courses plus one or two labs taught per section.
         courses = {c.code: c for items in plan.values() for c, _ in items}
         teaching = {
-            "81": ("CSE 411", "CSE 412", "CSE 414", "FX", "SR"),
-            "82": ("CSE 401", "CSE 402", "CSE 405", "FZ", "FY"),
-            "83": ("CSE 301", "CSE 302", "CSE 304", "NI", "TH"),
-            "84": ("CSE 301", "CSE 303", "CSE 304", "MK", "FX"),
-            "85": ("CSE 201", "CSE 202", "CSE 203", "FY", "FA"),
-            "86": ("PHY 201", "CSE 202", "PHY 202", "MK", "RC"),
-            "87": ("CSE 201", "CSE 202", "CSE 203", "SR", "NI"),
-            "88": ("CSE 201", "CSE 202", "CSE 203", "TH", "FZ"),
+            "81": [("CSE 411", "FX"), ("CSE 412", "SR"), ("CSE 413", "AN"), ("CSE 403", "RI"),
+                   ("CSE 414", "SR"), ("CSE 415", "SK")],
+            "82": [("CSE 401", "FZ"), ("CSE 402", "FY"), ("CSE 403", "RI"), ("CSE 404", "FZZ"),
+                   ("CSE 405", "FY"), ("CSE 415", "SK")],
+            "83": [("CSE 301", "TH"), ("CSE 302", "NI"), ("MAT 301", "ZA"), ("CSE 303", "MK"),
+                   ("CSE 304", "TH")],
+            "84": [("CSE 301", "AN"), ("CSE 303", "MK"), ("MAT 301", "ZA"), ("CSE 302", "RH"),
+                   ("CSE 304", "FX")],
+            "85": [("CSE 201", "TB"), ("CSE 202", "FY"), ("PHY 201", "MJ"), ("ENG 201", "LS"),
+                   ("CSE 203", "FA"), ("PHY 202", "AH")],
+            "86": [("PHY 201", "RC"), ("CSE 202", "MK"), ("CSE 201", "TB"), ("ENG 201", "NS"),
+                   ("PHY 202", "RC")],
+            "87": [("CSE 201", "SR"), ("CSE 202", "RH"), ("PHY 201", "MJ"), ("ENG 201", "LS"),
+                   ("CSE 203", "NI"), ("PHY 202", "AH")],
+            "88": [("CSE 201", "TH"), ("CSE 202", "RH"), ("MAT 301", "ZA"), ("ENG 201", "NS"),
+                   ("CSE 203", "FZ")],
         }
-        for code, (first, second, lab, lecturer, instructor) in teaching.items():
+        for code, subjects in teaching.items():
             batch = batches[code]
-            for subject in (first, second):
-                db.add(m.CourseAssignment(batch=batch, course=courses[subject], faculty=fac[lecturer]))
-            for section in batch.sections:
-                db.add(m.CourseAssignment(batch=batch, course=courses[lab], faculty=fac[instructor],
-                                          section_ids=[section.id]))
+            for subject, teacher in subjects:
+                course_obj = courses[subject]
+                groups = [[s.id] for s in batch.sections] if course_obj.course_type == "Lab" else [None]
+                for group in groups:
+                    db.add(m.CourseAssignment(batch=batch, course=course_obj, faculty=fac[teacher],
+                                              section_ids=group))
         db.commit()
         return
     for bcode, items in plan.items():
